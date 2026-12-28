@@ -1,0 +1,29 @@
+# dependencies
+node_modules/
+
+# build / cache
+web/dist/
+web/node_modules/
+__pycache__/
+*.pyc
+.pytest_cache/
+.vscode/
+.idea/
+
+# env & secrets
+.env
+.env.local
+.env.*.local
+
+# local runtime data
+server/data/*.db
+server/data/*.db-journal
+server/data/uploads/
+server/data/logs/
+server/data/tts_cache/
+*.log
+.DS_Store
+Thumbs.db
+
+# local screenshots / temp
+.screenshots/

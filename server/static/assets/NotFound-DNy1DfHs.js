@@ -1,0 +1,6 @@
+import{c as r,d,a as l,b as s,e as o,u as t,ah as u,f as i,ai as p,q as f,x as m,l as _,_ as k}from"./index-ButQtodD.js";import{A as g}from"./arrow-left-whXGRrqu.js";/**
+ * @license lucide-vue-next v0.468.0 - ISC
+ *
+ * This source code is licensed under the ISC license.
+ * See the LICENSE file in the root directory of this source tree.
+ */const h=r("SearchXIcon",[["path",{d:"m13.5 8.5-5 5",key:"1cs55j"}],["path",{d:"m8.5 8.5 5 5",key:"a8mexj"}],["circle",{cx:"11",cy:"11",r:"8",key:"4ej97u"}],["path",{d:"m21 21-4.3-4.3",key:"1qie3q"}]]),x={class:"nf-page"},b={class:"nf-card"},v={class:"nf-ico"},y={class:"nf-actions"},N=d({__name:"NotFound",setup(w){const n=m();function a(){n.replace(p()?f():"/login")}function c(){window.history.length>1?n.back():a()}return(B,e)=>(_(),l("div",x,[s("div",b,[s("div",v,[o(t(h),{size:34})]),e[2]||(e[2]=s("div",{class:"nf-code"},"404",-1)),e[3]||(e[3]=s("h1",null,"页面不存在",-1)),e[4]||(e[4]=s("p",null,"你访问的页面可能已被移除、名称已更改，或暂时不可用。请检查地址是否正确，或返回首页继续操作。",-1)),s("div",y,[s("button",{class:"pill-btn",onClick:a},[o(t(u),{size:15}),e[0]||(e[0]=i(" 返回首页",-1))]),s("button",{class:"pill-btn white",onClick:c},[o(t(g),{size:15}),e[1]||(e[1]=i(" 返回上一页",-1))])])])]))}}),q=k(N,[["__scopeId","data-v-e429e2c0"]]);export{q as default};
