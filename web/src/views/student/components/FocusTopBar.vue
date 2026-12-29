@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { AudioLines, BookOpen, ChevronLeft, Coffee, Phone, PhoneOff } from 'lucide-vue-next'
+import { AudioLines, BookOpen, ChevronLeft, Coffee, Phone, PhoneOff, Trophy } from 'lucide-vue-next'
 import { formatDuration } from '@/utils/assets'
 
 withDefaults(
@@ -14,63 +14,113 @@ withDefaults(
   }>(),
   { mode: 'normal', elapsed: 0, starting: false, hangupDisabled: false, statusText: '', statusTone: 'blue' }
 )
-const emit = defineEmits<{ (e: 'back'): void; (e: 'start'): void; (e: 'hangup'): void; (e: 'training'): void }>()
+const emit = defineEmits<{
+  (e: 'back'): void
+  (e: 'start'): void
+  (e: 'hangup'): void
+  (e: 'training'): void
+  (e: 'score'): void
+  (e: 'rest'): void
+}>()
 </script>
 
 <template>
-  <header class="ftb">
+  <header class="ftb" :class="mode">
     <div class="ftb-left">
-      <button class="ftb-back" title="返回" @click="emit('back')"><ChevronLeft :size="18" :stroke-width="2.2" /></button>
+      <button class="ftb-back" title="返回" @click="emit('back')"><ChevronLeft :size="19" :stroke-width="1.9" /></button>
       <span class="ftb-title">{{ title }}</span>
-      <span v-if="statusText" class="ftb-status" :class="statusTone"><i></i>{{ statusText }}</span>
+      <span v-if="statusText" class="ftb-status" :class="statusTone">{{ statusText }}</span>
     </div>
     <div class="ftb-right">
       <template v-if="mode === 'call'">
-        <div class="ftb-timer"><AudioLines :size="16" /> <span class="num">{{ formatDuration(elapsed) }}</span></div>
-        <button class="ftb-pill hangup" :disabled="hangupDisabled" @click="emit('hangup')">
-          <PhoneOff :size="14" /> 挂断
-        </button>
+        <div class="ftb-timer"><span class="num">{{ formatDuration(elapsed) }}</span></div>
+        <button class="ftb-pill hangup" :disabled="hangupDisabled" @click="emit('hangup')">挂断</button>
       </template>
       <button v-else class="ftb-pill start" :disabled="starting" @click="emit('start')">
         <span v-if="starting" class="spinner" style="width: 12px; height: 12px; border-top-color: #fff; border-color: rgba(255, 255, 255, 0.4)" />
-        <Phone v-else :size="14" /> 开始
+        <template v-else>开始</template>
       </button>
-      <button class="ftb-pill white disabled" disabled title="休息功能规划中，暂不可用">
-        <Coffee :size="14" /> 休息
-      </button>
-      <button class="ftb-pill white" @click="emit('training')"><BookOpen :size="14" /> 培训</button>
+      <button class="ftb-pill ghost" @click="emit('rest')">休息</button>
+      <button class="ftb-pill ghost" @click="emit('training')">培训</button>
+      <button class="ftb-pill ghost" @click="emit('score')">成绩</button>
     </div>
   </header>
 </template>
 
 <style scoped>
-.ftb { height: 60px; display: flex; align-items: center; justify-content: space-between; padding: 10px 22px 0 20px; flex: none; }
+.ftb {
+  height: 58px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 22px 0 16px;
+  flex: none;
+}
 .ftb-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .ftb-back {
-  width: 30px; height: 30px; border-radius: 50%; background: rgba(255, 255, 255, 0.85);
-  border: 1px solid #e4ecfa; color: #4b7bf5; display: inline-flex; align-items: center; justify-content: center;
-  box-shadow: 0 3px 8px rgba(70, 100, 170, 0.08); flex: none; transition: all 0.15s;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  color: #77736a;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  transition: background 0.15s, color 0.15s;
 }
-.ftb-back:hover { background: #fff; color: var(--blue); transform: translateX(-1px); }
-.ftb-title { font-size: 16.5px; font-weight: 700; color: #1e2a3b; letter-spacing: 0.2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ftb-status {
-  display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 9px; border-radius: 999px;
-  font-size: 11.5px; font-weight: 600; white-space: nowrap; flex: none;
+.ftb-back:hover { background: #eae5d9; color: #16181c; }
+.ftb-title { font-size: 14px; font-weight: 700; color: #16181c; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ftb-status { font-size: 12px; color: #77736a; white-space: nowrap; flex: none; }
+.ftb-right { display: flex; align-items: center; gap: 8px; flex: none; }
+.ftb-timer {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 8px;
+  background: #1b1d22;
+  border: 1px solid #2b2f37;
+  color: #d9d6cd;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  margin-right: 4px;
 }
-.ftb-status i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.ftb-status.blue { background: #eaf1ff; color: #2f6bff; }
-.ftb-status.green { background: #e8f8ef; color: #159a5c; }
-.ftb-status.orange { background: #fff4e6; color: #d98a24; }
-.ftb-status.gray { background: #f1f4f9; color: #7d8aa0; }
-.ftb-right { display: flex; align-items: center; gap: 10px; flex: none; }
-.ftb-timer { display: inline-flex; align-items: center; gap: 6px; color: var(--blue); font-size: 15.5px; font-weight: 700; margin-right: 8px; letter-spacing: 0.4px; }
-.ftb-pill { height: 36px; padding: 0 17px; border-radius: 999px; display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; font-weight: 500; white-space: nowrap; transition: all 0.15s; border: none; cursor: pointer; }
-.ftb-pill:hover { transform: translateY(-1px); }
-.ftb-pill.start { background: var(--pill-grad); color: #fff; font-weight: 600; box-shadow: 0 6px 16px rgba(64, 120, 255, 0.3); }
-.ftb-pill.hangup { background: linear-gradient(135deg, #ff7a70, #f0564c); color: #fff; font-weight: 600; box-shadow: 0 6px 16px rgba(240, 86, 76, 0.28); }
+.ftb-pill {
+  height: 36px;
+  min-width: 64px;
+  padding: 0 16px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  transition: all 0.15s;
+  border: 1px solid #d3ccba;
+  background: #fffdf9;
+  color: #2b2f36;
+}
+.ftb-pill:hover { border-color: #1657e9; color: #1657e9; }
+.ftb-pill.start { background: #fffdf9; border-color: #d3ccba; color: #2b2f36; }
+.ftb-pill.start:hover { border-color: #1657e9; color: #1657e9; }
+.ftb-pill.start[disabled] { opacity: 0.6; cursor: not-allowed; }
+.ftb-pill[disabled] { opacity: 0.5; cursor: not-allowed; }
+.ftb-pill[disabled]:hover { border-color: #d3ccba; color: #2b2f36; }
+.ftb-pill.hangup { background: #de5327; border-color: #de5327; color: #fff; }
+.ftb-pill.hangup:hover { background: #c7441c; color: #fff; }
 .ftb-pill.hangup[disabled] { opacity: 0.65; cursor: not-allowed; }
-.ftb-pill.white { background: #fff; color: #4c5d75; box-shadow: 0 3px 10px rgba(70, 96, 160, 0.08); border: 1px solid rgba(255, 255, 255, 0.9); }
-.ftb-pill.white:hover { color: var(--blue); }
-.ftb-pill.white.disabled { opacity: 0.5; cursor: not-allowed; }
-.ftb-pill.white.disabled:hover { transform: none; color: #4c5d75; }
+
+/* 深色对练模式 */
+.ftb.call .ftb-title { color: #f4f1ea; }
+.ftb.call .ftb-back { color: #a9acb3; }
+.ftb.call .ftb-back:hover { background: #1d2026; color: #fff; }
+.ftb.call .ftb-status { color: #de5327; }
+.ftb.call .ftb-pill.ghost { background: #1b1d22; border-color: #2b2f37; color: #d9d6cd; }
+.ftb.call .ftb-pill.ghost:hover { border-color: #8b8f97; color: #fff; }
+.ftb.call .ftb-pill.ghost[disabled]:hover { border-color: #2b2f37; color: #d9d6cd; }
+.ftb.call .ftb-pill.ghost[disabled] { opacity: 0.45; }
 </style>

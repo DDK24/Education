@@ -48,7 +48,7 @@ def send_turn(
     db: Session = Depends(get_db),
     _s: PracticeSession = Depends(require_session_access),
 ) -> dict:
-    return practice_service.send_turn(db, session_id, payload.text)
+    return practice_service.send_turn(db, session_id, payload.text, payload.audioUrl)
 
 
 @router.post("/sessions/{session_id}/turns/stream")
@@ -62,7 +62,7 @@ def stream_turn(
 
     事件：`delta`（增量文本 {"text": "..."}）→ `done`（{"session", "reply"}）；异常时 `error`（{"message"}）。
     """
-    prep = practice_service.prepare_stream(db, session_id, payload.text)
+    prep = practice_service.prepare_stream(db, session_id, payload.text, payload.audioUrl)
 
     def generate():
         with SessionLocal() as sdb:

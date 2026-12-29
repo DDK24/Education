@@ -9,7 +9,10 @@ const TOKEN_KEY = 'edu_auth_token'
 function readUser(): AuthUser | null {
   try {
     const raw = localStorage.getItem(USER_KEY)
-    return raw ? (JSON.parse(raw) as AuthUser) : null
+    if (!raw) return null
+    const u = JSON.parse(raw) as AuthUser
+    if (u?.name && u.name.includes(' [') && u.name.endsWith(']')) u.name = u.name.split(' [')[0].trim()
+    return u
   } catch (e) {
     return null
   }
@@ -40,10 +43,12 @@ function persist(user: AuthUser, token: string) {
 }
 
 /** 登录：默认走真实接口；显式 mock 模式时接受任意演示账号（离线演示用）。 */
-export async function login(username: string, password: string): Promise<AuthUser> {
+export async function login(username: string, password: string, portal?: 'teacher' | 'student'): Promise<AuthUser> {
   const mode = (import.meta.env.VITE_API_MODE as string) || 'http'
   if (mode === 'mock') {
     const role: AuthUser['role'] = username === 'admin' ? 'teacher' : 'student'
+    if (portal === 'teacher' && role !== 'teacher') throw new Error('该账号是学员账号，请切换到「学员端」登录')
+    if (portal === 'student' && role === 'teacher') throw new Error('该账号是教学端账号，请切换到「教学端」登录')
     const user: AuthUser = {
       id: username === 'admin' ? 3 : 4,
       name: `${username} [${username}]`,
@@ -56,10 +61,20 @@ export async function login(username: string, password: string): Promise<AuthUse
     persist(user, 'mock-token')
     return user
   }
-  const res = await api.login(username.trim(), password)
+  const res = await api.login(username.trim(), password, portal)
   setToken(res.token)
   persist(res.user, res.token)
   return res.user
+}
+
+export function updateAuthUser(patch: Partial<AuthUser>) {
+  if (!authState.user) return
+  authState.user = { ...authState.user, ...patch }
+  try {
+    localStorage.setItem(USER_KEY, JSON.stringify(authState.user))
+  } catch (e) {
+    /* ignore */
+  }
 }
 
 export function logout() {

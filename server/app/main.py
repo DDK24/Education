@@ -22,6 +22,9 @@ from .middleware import AccessLogMiddleware
 from .models import User
 from .routers import (
     analytics,
+    users,
+    asr,
+    asr_stream,
     assets,
     assistant,
     auth,
@@ -31,6 +34,7 @@ from .routers import (
     dashboard,
     documents,
     groups,
+    ops,
     roles,
     scripts,
     sessions,
@@ -41,7 +45,7 @@ from .routers import (
     uploads,
 )
 from .security import DEFAULT_PASSWORD, hash_password
-from .seed import ensure_seed
+from .seed import ensure_push_seed, ensure_seed
 
 logger = logging.getLogger("education")
 
@@ -55,11 +59,64 @@ def _backfill_users(db) -> None:
     rows = db.query(User).all()
     changed = False
     for u in rows:
+        if u.username and (u.name or "").strip() in ("admin [admin]", "test [test]", "张小明 [zhangxm]", "李芳 [lifang]"):
+            u.name = (u.name or "").split(" [", 1)[0].strip()
+            changed = True
         if u.username and not u.password_hash:
             u.password_hash = hash_password(DEFAULT_PASSWORD)
             changed = True
-        if u.username == settings.admin_username and u.role == "student":
-            u.role = "teacher"
+        if u.username == settings.admin_username and u.role != "admin":
+            u.role = "admin"
+            changed = True
+        # Figma 样张成员数据：姓名、账号、部门、手机号一一对应
+        figma_profiles = {
+            "admin": ("admin", "金融事业部 / 理财团队", "13800002041"),
+            "test": ("test", "金融事业部 / 理财团队", "13900007710"),
+            "zhangxm": ("周天", "金融事业部 / 保险团队", "13600003328"),
+            "zhoutian": ("周天", "金融事业部 / 保险团队", "13600003328"),
+            "lifang": ("林可", "金融事业部 / 理财团队", "13700009012"),
+            "linke": ("林可", "金融事业部 / 理财团队", "13700009012"),
+        }
+        if u.username in ("zhangxm",):
+            u.username = "zhoutian"
+            changed = True
+        if u.username in ("lifang",):
+            u.username = "linke"
+            changed = True
+        if u.username in figma_profiles:
+            nm, dept, phone = figma_profiles[u.username]
+            if u.username not in ("admin", "test"):
+                if u.name != nm:
+                    u.name = nm
+                    changed = True
+            if (u.department or "") != dept:
+                u.department = dept
+                changed = True
+            if (u.phone or "") != phone:
+                u.phone = phone
+                changed = True
+        elif u.username and not (u.department or "").strip():
+            u.department = "零售事业部 / 门店团队"
+            u.phone = u.phone or "13500006672"
+            changed = True
+    figma_extra = [
+        ("陈小满", "chenxm", "金融事业部 / 保险团队", "13500006671"),
+        ("张一鸣", "zhangym", "零售事业部 / 门店团队", "13200004410"),
+    ]
+    for nm, uname, dept, phone in figma_extra:
+        if db.query(User).filter(User.username == uname).first() is None:
+            db.add(User(
+                name=nm,
+                username=uname,
+                password_hash=hash_password(DEFAULT_PASSWORD),
+                role="student",
+                type="学员",
+                group_name=dept.split(" / ")[-1],
+                phone=phone,
+                department=dept,
+                is_active=True,
+                joined_at="2025-08-27 09:43:12",
+            ))
             changed = True
     if changed:
         db.commit()
@@ -71,8 +128,10 @@ async def lifespan(_app: FastAPI):
     Base.metadata.create_all(engine)
     ensure_light_migrations()
     with SessionLocal() as db:
-        _backfill_users(db)
+        # 先写入空库种子，再做老账号/演示成员回填，避免空库时额外成员占用自增 id 引发冲突
         created = ensure_seed(db)
+        _backfill_users(db)
+        ensure_push_seed(db)
     if created:
         logger.info("已写入演示种子数据")
     yield
@@ -147,6 +206,7 @@ def create_app() -> FastAPI:
 
     for module in (
         common,
+        users,
         auth,
         dashboard,
         roles,
@@ -157,6 +217,8 @@ def create_app() -> FastAPI:
         student,
         sessions,
         tts,
+        asr,
+        asr_stream,
         groups,
         compliance,
         uploads,
@@ -164,6 +226,7 @@ def create_app() -> FastAPI:
         assets,
         sop,
         analytics,
+        ops,
     ):
         app.include_router(module.router)
 

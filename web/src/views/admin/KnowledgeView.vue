@@ -45,6 +45,27 @@ const scripts = ref<Script[]>([])
 const loading = ref(true)
 const keyword = ref('')
 const appliedKeyword = ref('')
+const statusFilter = ref<'all' | 'done' | 'pending'>('all')
+
+const doneDocs = computed(() => docs.value.filter((d) => d.status === '已完成'))
+const pendingDocs = computed(() => docs.value.filter((d) => d.status !== '已完成'))
+const filteredDocs = computed(() => {
+  if (statusFilter.value === 'done') return doneDocs.value
+  if (statusFilter.value === 'pending') return pendingDocs.value
+  return docs.value
+})
+
+function extLabel(filename: string) {
+  const ext = (filename.split('.').pop() || '').toLowerCase()
+  if (ext === 'xlsx' || ext === 'xls' || ext === 'csv') return { text: 'XLSX', tone: 'green' }
+  if (ext === 'doc' || ext === 'docx') return { text: 'DOCX', tone: 'blue' }
+  if (ext === 'pdf') return { text: 'PDF', tone: 'red' }
+  if (ext === 'md' || ext === 'txt') return { text: (ext || 'MD').toUpperCase(), tone: 'gray' }
+  return { text: (ext || 'FILE').toUpperCase().slice(0, 4), tone: 'gray' }
+}
+function estLines(d: DocumentItem) {
+  return Math.max(1, Math.round((d.chars || 0) / 320))
+}
 
 const uploadOpen = ref(false)
 const uploadScriptId = ref<number | null>(null)
@@ -149,93 +170,95 @@ function fmtDate(s: string) {
 
 <template>
   <div class="kb page-pad">
-    <div class="kb-layout">
-      <aside class="card kb-side">
-        <div class="kb-side-title">知识库</div>
-        <button
-          v-for="t in kbTabs"
-          :key="t.key"
-          class="kb-side-item"
-          :class="{ active: tab === t.key }"
-          @click="setTab(t.key)"
-        >
-          <component :is="t.icon" :size="15" />
-          <span class="kb-side-label">{{ t.label }}</span>
-          <span v-if="t.key === 'docs'" class="kb-side-count">{{ docs.length }}</span>
-        </button>
-        <div class="kb-side-foot">文档知识保留真实解析与知识注入能力</div>
-      </aside>
-
-      <div class="kb-main">
-    <div class="kb-head">
+    <div class="page-head">
       <div>
-        <div class="kb-title"><i class="title-bar"></i>{{ currentLabel }}</div>
-        <div class="kb-sub">{{ subText }}</div>
+        <h1 class="page-title">知识库</h1>
+        <p class="page-sub">上传产品资料与话术文档，解析后的文本会自动注入对应剧本的 AI 对话、预览调试与框架生成，让 AI 按你的资料出题和回答。</p>
       </div>
-      <div v-if="tab === 'docs'" class="kb-actions">
-        <button class="btn-white" @click="load()"><RefreshCw :size="14" /> 刷新</button>
-        <button class="btn-primary" @click="openUpload"><Upload :size="14" /> 上传文档</button>
+      <div v-if="tab === 'docs'" class="page-actions">
+        <button class="btn btn-outline" @click="load()">刷新</button>
+        <button class="btn btn-primary" @click="openUpload">上传文档</button>
       </div>
+    </div>
+
+    <!-- 素材 / 试题 / 公开课 / 案例不在 Figma 知识库页面范围内，已封存入口（仅保留文档知识） -->
+    <div class="fig-tabs kb-section-tabs">
+      <button class="fig-tab active">文档知识</button>
     </div>
 
     <template v-if="tab === 'docs'">
-    <div class="kb-summary">
-      <div class="kb-chip"><span>文档总数</span><b>{{ docs.length }}</b></div>
-      <div class="kb-chip"><span>已解析字数</span><b>{{ totalChars }}</b></div>
-      <div class="kb-chip"><span>支持格式</span><b>txt / md / csv / xlsx / docx / pdf</b></div>
-    </div>
-
-    <div class="card kb-card">
-      <div class="kb-toolbar">
-        <div class="kb-search">
-          <Search :size="14" />
-          <input v-model="keyword" placeholder="搜索文档名、关联剧本或内容关键词" @keyup.enter="search" />
-          <button @click="search">搜索</button>
-        </div>
-        <span class="kb-count">共 {{ docs.length }} 份文档</span>
-      </div>
-
-      <div v-if="loading" class="kb-state">正在加载文档…</div>
-      <div v-else-if="!docs.length" class="kb-state kb-empty">
-        <div class="kb-empty-ico"><BookOpen :size="28" /></div>
-        <div class="kb-empty-title">{{ appliedKeyword ? '没有匹配的文档' : '知识库还是空的' }}</div>
-        <div class="kb-empty-desc">{{ appliedKeyword ? '换个关键词试试，或清空搜索' : '上传一份产品资料或话术文档，AI 对练就会按你的资料来' }}</div>
-        <button class="btn-primary" @click="openUpload"><Upload :size="14" /> 上传第一份文档</button>
-      </div>
-
-      <div v-else class="kb-table">
-        <div class="kb-row kb-th">
-          <span>文档</span>
-          <span>关联剧本</span>
-          <span>大小</span>
-          <span>字数</span>
-          <span>状态</span>
-          <span>上传时间</span>
-          <span>操作</span>
-        </div>
-        <div v-for="d in docs" :key="d.id" class="kb-row">
-          <div class="kb-file">
-            <span class="kb-file-ico"><FileText :size="16" /></span>
-            <div class="kb-file-main">
-              <div class="kb-file-name" :title="d.filename">{{ d.filename }}</div>
-              <div class="kb-file-preview" :title="d.preview">{{ d.preview || '（暂无文本预览）' }}</div>
+      <div class="card kb-card">
+        <div class="kb-toolbar">
+          <div class="fig-tabs">
+            <button class="fig-tab" :class="{ active: statusFilter === 'all' }" @click="statusFilter = 'all'">
+              全部文档 <b>{{ docs.length }}</b>
+            </button>
+            <button class="fig-tab" :class="{ active: statusFilter === 'done' }" @click="statusFilter = 'done'">
+              已解析 <b>{{ doneDocs.length }}</b>
+            </button>
+            <button class="fig-tab" :class="{ active: statusFilter === 'pending' }" @click="statusFilter = 'pending'">
+              解析中 <b>{{ pendingDocs.length }}</b>
+            </button>
+          </div>
+          <div class="kb-toolbar-right">
+            <span class="kb-format">支持 txt / md / csv / xlsx / docx / pdf</span>
+            <div class="kb-search">
+              <Search :size="14" />
+              <input v-model="keyword" placeholder="搜索文档名、关联剧本或关键词" @keyup.enter="search" />
+              <button @click="search">查询</button>
             </div>
           </div>
-          <span class="kb-script">{{ d.scriptName || '—' }}</span>
-          <span>{{ fmtSize(d.size) }}</span>
-          <span>{{ d.chars }} 字</span>
-          <span>
-            <em class="kb-status" :class="{ fail: d.status !== '已完成' }">{{ d.status }}</em>
-          </span>
-          <span class="kb-time">{{ fmtDate(d.createdAt) }}</span>
-          <span class="kb-ops">
-            <button class="kb-op" @click="openPreview(d)"><Eye :size="13" /> 预览</button>
-            <button class="kb-op danger" @click="removeDoc(d)"><Trash2 :size="13" /> 删除</button>
-          </span>
+        </div>
+
+        <div v-if="loading" class="kb-state">正在加载文档…</div>
+        <div v-else-if="!filteredDocs.length" class="kb-state kb-empty">
+          <div class="kb-empty-ico"><BookOpen :size="28" /></div>
+          <div class="kb-empty-title">{{ appliedKeyword ? '没有匹配的文档' : '知识库还是空的' }}</div>
+          <div class="kb-empty-desc">{{ appliedKeyword ? '换个关键词试试，或清空搜索' : '上传一份产品资料或话术文档，AI 对练就会按你的资料来' }}</div>
+          <button class="btn btn-primary" @click="openUpload">上传第一份文档</button>
+        </div>
+
+        <div v-else class="kb-table">
+          <div class="kb-row kb-th">
+            <span>文档</span>
+            <span>关联剧本</span>
+            <span>解析结果</span>
+            <span>操作</span>
+          </div>
+          <div v-for="d in filteredDocs" :key="d.id" class="kb-row">
+            <div class="kb-file">
+              <span class="kb-ext" :class="extLabel(d.filename).tone">{{ extLabel(d.filename).text }}</span>
+              <div class="kb-file-main">
+                <div class="kb-file-name" :title="d.filename">{{ d.filename }}</div>
+                <div class="kb-file-meta">{{ fmtSize(d.size) }} · 上传于 {{ fmtDate(d.createdAt) }}</div>
+              </div>
+            </div>
+            <span>
+              <span v-if="d.scriptName" class="tag blue">{{ d.scriptName }}</span>
+              <span v-else class="kb-none">未关联</span>
+            </span>
+            <span class="kb-parse">
+              <em class="kb-status" :class="{ fail: d.status !== '已完成' }">{{ d.status === '已完成' ? '已解析' : '解析中' }}</em>
+              <span class="kb-chars">{{ d.chars ? `${d.chars} 字 · ${estLines(d)} 段` : d.status }}</span>
+            </span>
+            <span class="kb-ops">
+              <button class="link" @click="openPreview(d)">查看</button>
+              <button class="link danger" @click="removeDoc(d)">删除</button>
+            </span>
+          </div>
         </div>
       </div>
-    </div>
 
+      <div class="kb-info-grid">
+        <div class="kb-info-card">
+          <h3>资料怎么进入剧本的？</h3>
+          <p>上传 → 自动解析并切片 → 在剧本的「场景设置 / 会话框架」里以标签形式引用。引用后，AI 客户会按资料里的产品信息追问，评分也会对照资料核对表述是否准确。</p>
+        </div>
+        <div class="kb-info-card">
+          <h3>资料合规提示</h3>
+          <p>涉及收益承诺、保本或绝对收益的表述即便写在资料里，也建议在剧本的「合集表达」维度里明确要求学员规避，合规词库可在「合规与审计」查看。</p>
+        </div>
+      </div>
     <!-- 上传弹窗 -->
     <Modal v-model="uploadOpen" title="上传知识文档" width="500px">
       <div class="kb-form">
@@ -277,122 +300,112 @@ function fmtDate(s: string) {
 
     <CourseManage v-else-if="tab === 'course'" />
     <AssetManager v-else :kind="assetKind" />
-      </div>
-    </div>
   </div>
 </template>
 
 <style scoped>
-.kb { max-width: 1320px; }
-.kb-layout { display: grid; grid-template-columns: 196px minmax(0, 1fr); gap: 16px; align-items: start; }
-.kb-side { padding: 14px 10px; display: flex; flex-direction: column; gap: 3px; position: sticky; top: 8px; }
-.kb-side-title { padding: 4px 10px 10px; font-size: 15px; font-weight: 700; color: var(--ink); }
-.kb-side-item {
-  display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 11px; border-radius: 10px; border: none;
-  background: transparent; color: #4a5a72; font-size: 13.5px; cursor: pointer; text-align: left; transition: all 0.15s;
-}
-.kb-side-item:hover { background: #f3f7ff; color: var(--blue); }
-.kb-side-item.active { background: linear-gradient(95deg, #4b8bff, #2f6bff); color: #fff; font-weight: 600; box-shadow: 0 6px 14px rgba(47, 107, 255, 0.24); }
-.kb-side-label { flex: 1; }
-.kb-side-count { font-size: 11px; background: #eef3fc; color: #5d78a6; border-radius: 999px; padding: 0 6px; line-height: 17px; }
-.kb-side-item.active .kb-side-count { background: rgba(255, 255, 255, 0.22); color: #fff; }
-.kb-side-foot { margin-top: 10px; padding: 10px 8px 2px; border-top: 1px dashed #e9eef6; font-size: 11px; color: #98a4b8; line-height: 1.65; }
-.kb-main { min-width: 0; }
-.kb-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; margin-bottom: 14px; }
-.kb-title { display: flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 700; color: var(--ink); }
-.kb-sub { margin-top: 6px; margin-left: 14px; font-size: 12.5px; color: #7e8da3; line-height: 1.6; max-width: 760px; }
-.kb-actions { display: flex; gap: 10px; flex: none; }
-.btn-white, .btn-primary {
-  display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 16px; border-radius: 10px;
-  font-size: 13px; cursor: pointer; transition: all 0.18s ease; border: none;
-}
-.btn-white { background: #fff; border: 1px solid #e2e9f5; color: #42546c; }
-.btn-white:hover { color: var(--blue); border-color: var(--blue-line); }
-.btn-primary { background: linear-gradient(135deg, #5b93ff, #2f6bff); color: #fff; box-shadow: 0 8px 18px rgba(47, 107, 255, 0.24); }
-.btn-primary:hover { filter: brightness(1.04); }
-.btn-primary:disabled, .btn-white:disabled { opacity: 0.55; cursor: not-allowed; box-shadow: none; }
+.kb { display: flex; flex-direction: column; }
+.kb-section-tabs { margin-bottom: 16px; align-self: flex-start; }
+.fig-tab b { font-weight: 700; font-size: 11.5px; color: #9b978d; margin-left: 3px; }
+.fig-tab.active b { color: #1657e9; }
 
-.kb-tabs { display: flex; gap: 6px; margin: 4px 0 14px; border-bottom: 1px solid #edf1f8; flex-wrap: wrap; }
-.kb-tab {
-  display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 16px; font-size: 13.5px;
-  color: #66768e; border-bottom: 2px solid transparent; margin-bottom: -1px; transition: all 0.15s; cursor: pointer;
-  background: transparent; border-top: none; border-left: none; border-right: none;
-}
-.kb-tab:hover { color: var(--blue); }
-.kb-tab.active { color: var(--blue); font-weight: 700; border-bottom-color: var(--blue); }
-.kb-tab-count { font-size: 11px; background: #eef3fc; color: #5d78a6; border-radius: 999px; padding: 0 6px; line-height: 17px; }
-.kb-tab.active .kb-tab-count { background: #e4eeff; color: var(--blue); }
-
-.kb-summary { display: flex; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
-.kb-chip {
-  display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 14px; border-radius: 9px;
-  background: #fff; border: 1px solid #eaf0fa; font-size: 12px; color: #8b98ac;
-}
-.kb-chip b { color: var(--ink); font-size: 13px; font-weight: 700; }
-
-.kb-card { padding: 16px 20px 14px; }
-.kb-toolbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; gap: 12px; }
+.kb-card { padding: 16px 22px 10px; }
+.kb-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin-bottom: 8px; }
+.kb-toolbar-right { display: flex; align-items: center; gap: 14px; }
+.kb-format { font-size: 11.5px; color: #9b978d; }
 .kb-search {
-  display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 6px 0 12px; width: 420px; max-width: 100%;
-  background: #f7f9fd; border: 1px solid #e6ecf6; border-radius: 10px; color: #98a4b8;
+  display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px 0 12px; width: 260px; max-width: 100%;
+  background: #f9f7f2; border: 1px solid #e1dbcb; border-radius: 10px; color: #9b978d;
 }
-.kb-search input { flex: 1; border: none; background: transparent; outline: none; font-size: 13px; color: var(--ink); }
+.kb-search:focus-within { border-color: #1657e9; }
+.kb-search input { flex: 1; border: none; background: transparent; outline: none; font-size: 12.5px; color: #16181c; min-width: 0; }
+.kb-search input::placeholder { color: #a8a294; }
 .kb-search button {
-  height: 26px; padding: 0 12px; border: none; border-radius: 7px; background: #e6eefc; color: var(--blue);
-  font-size: 12px; cursor: pointer;
+  height: 24px; padding: 0 10px; border: none; border-radius: 7px; background: #e9efff; color: #1657e9;
+  font-size: 11.5px; font-weight: 700; cursor: pointer;
 }
-.kb-count { font-size: 12px; color: #98a4b8; }
-.kb-state { padding: 40px 16px; text-align: center; font-size: 13px; color: #8b98ac; }
+.kb-state { padding: 40px 16px; text-align: center; font-size: 13px; color: #77736a; }
 .kb-empty { display: flex; flex-direction: column; align-items: center; gap: 10px; }
-.kb-empty-ico { width: 60px; height: 60px; border-radius: 50%; background: #eef4ff; color: var(--blue); display: flex; align-items: center; justify-content: center; }
-.kb-empty-title { font-size: 15px; font-weight: 700; color: var(--ink); }
-.kb-empty-desc { font-size: 12.5px; color: #98a4b8; margin-bottom: 6px; }
+.kb-empty-ico { width: 60px; height: 60px; border-radius: 50%; background: #e9efff; color: #1657e9; display: flex; align-items: center; justify-content: center; }
+.kb-empty-title { font-size: 15px; font-weight: 700; color: #16181c; }
+.kb-empty-desc { font-size: 12.5px; color: #9b978d; margin-bottom: 6px; }
 
 .kb-table { display: flex; flex-direction: column; }
 .kb-row {
-  display: grid; grid-template-columns: minmax(0, 2.4fr) 1.1fr 0.7fr 0.7fr 0.8fr 0.95fr 1.05fr;
-  align-items: center; gap: 12px; padding: 12px 8px; border-bottom: 1px solid #f1f5fb; font-size: 12.5px; color: #42546c;
+  display: grid;
+  grid-template-columns: minmax(0, 2.2fr) 1.1fr 1.1fr 0.7fr;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 8px;
+  border-bottom: 1px solid #eae5d9;
+  font-size: 12.5px;
+  color: #2b2f36;
 }
 .kb-row:last-child { border-bottom: none; }
-.kb-th { color: #98a4b8; font-size: 12px; padding: 8px; background: #fafcff; border-radius: 8px; border-bottom: none; }
-.kb-file { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.kb-file-ico {
-  width: 34px; height: 34px; border-radius: 9px; background: #eef4ff; color: var(--blue);
-  display: inline-flex; align-items: center; justify-content: center; flex: none;
+.kb-th {
+  color: #9b978d;
+  font-size: 12px;
+  padding: 8px;
+  border-bottom: 1px solid #eae5d9;
 }
+.kb-file { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.kb-ext {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: #e9efff;
+  color: #0f42bc;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.kb-ext.green { background: #e1f2ed; color: #0e8a76; }
+.kb-ext.blue { background: #e9efff; color: #0f42bc; }
+.kb-ext.red { background: #fdecea; color: #c0392b; }
+.kb-ext.gray { background: #efeae0; color: #77736a; }
 .kb-file-main { min-width: 0; }
-.kb-file-name { font-size: 13.5px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.kb-file-preview { margin-top: 3px; font-size: 11.5px; color: #98a4b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.kb-script { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.kb-status { font-style: normal; font-size: 11.5px; padding: 2px 8px; border-radius: 999px; background: #e9f8f0; color: #149c63; white-space: nowrap; }
-.kb-status.fail { background: #fff0e8; color: #e35d2f; }
-.kb-time { color: #7e8da3; white-space: nowrap; }
-.kb-ops { display: flex; gap: 8px; }
-.kb-op {
-  display: inline-flex; align-items: center; gap: 3px; border: none; background: transparent; color: var(--blue);
-  font-size: 12px; cursor: pointer; padding: 3px 4px; border-radius: 6px;
-}
-.kb-op:hover { background: #eef4ff; }
-.kb-op.danger { color: #e35d2f; }
-.kb-op.danger:hover { background: #fff0e8; }
+.kb-file-name { font-size: 13.5px; font-weight: 700; color: #16181c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kb-file-meta { margin-top: 4px; font-size: 11.5px; color: #9b978d; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kb-none { font-size: 12px; color: #9b978d; }
+.kb-parse { display: flex; align-items: center; gap: 10px; }
+.kb-status { font-style: normal; font-size: 11px; font-weight: 700; padding: 3px 10px; border-radius: 11px; background: #e1f2ed; color: #0e8a76; white-space: nowrap; }
+.kb-status.fail { background: #faefd9; color: #b97413; }
+.kb-chars { font-size: 11.5px; color: #77736a; white-space: nowrap; }
+.kb-ops { display: flex; gap: 12px; justify-content: flex-end; }
+
+.kb-info-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 18px; }
+.kb-info-card { background: #fffdf9; border: 1px solid #e1dbcb; border-radius: 16px; padding: 20px 22px; }
+.kb-info-card h3 { font-size: 14px; font-weight: 700; color: #16181c; margin-bottom: 8px; }
+.kb-info-card p { font-size: 12px; line-height: 1.8; color: #77736a; }
 
 .kb-form { display: flex; flex-direction: column; gap: 8px; }
-.kb-label { font-size: 13px; font-weight: 600; color: #42546c; margin-top: 6px; }
+.kb-label { font-size: 13px; font-weight: 600; color: #2b2f36; margin-top: 6px; }
 .kb-select {
-  height: 38px; padding: 0 12px; border-radius: 10px; border: 1px solid #e2e9f5; background: #fafcff;
-  font-size: 13px; color: var(--ink); outline: none;
+  height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid #d3ccba; background: #f9f7f2;
+  font-size: 13px; color: #16181c; outline: none;
 }
 .kb-file-row { display: flex; align-items: center; gap: 10px; }
-.kb-file-size { font-size: 12px; color: #98a4b8; }
-.kb-tip { margin-top: 8px; font-size: 12px; color: #8b98ac; line-height: 1.7; background: #f7faff; border-radius: 9px; padding: 10px 12px; }
-.kb-preview-meta { font-size: 12px; color: #8b98ac; margin-bottom: 8px; }
+.kb-file-size { font-size: 12px; color: #9b978d; }
+.kb-tip { margin-top: 8px; font-size: 12px; color: #77736a; line-height: 1.7; background: #f9f7f2; border-radius: 9px; padding: 10px 12px; }
+.kb-preview-meta { font-size: 12px; color: #77736a; margin-bottom: 8px; }
 .kb-content {
-  max-height: 52vh; overflow: auto; margin: 0; padding: 14px 16px; background: #f8fbff; border-radius: 10px;
-  font-size: 12.5px; line-height: 1.85; color: #36465d; white-space: pre-wrap; word-break: break-word;
+  max-height: 52vh; overflow: auto; margin: 0; padding: 14px 16px; background: #f9f7f2; border-radius: 10px;
+  font-size: 12.5px; line-height: 1.85; color: #2b2f36; white-space: pre-wrap; word-break: break-word;
   font-family: inherit;
 }
-@media (max-width: 1100px) {
-  .kb-row { grid-template-columns: minmax(0, 2fr) 1fr 0.7fr 0.7fr 0.8fr 1fr; }
-  .kb-row > span:nth-child(3), .kb-row > span:nth-child(6) { display: none; }
+@media (max-width: 1000px) {
+  .kb-row { grid-template-columns: minmax(0, 1.6fr) 1fr 1fr 0.6fr; gap: 10px; }
+  .kb-chars { display: none; }
+  .kb-format { display: none; }
+  .kb-info-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 720px) {
+  .kb-row { grid-template-columns: minmax(0, 1fr) 0.8fr; }
+  .kb-row > *:nth-child(3) { display: none; }
+  .kb-th > *:nth-child(3) { display: none; }
 }
 </style>

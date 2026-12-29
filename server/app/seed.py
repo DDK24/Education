@@ -25,6 +25,7 @@ from .models import (
     SopSession,
     LearnerProgress,
     PracticeSession,
+    PushCampaign,
     Role,
     Script,
     ScriptRole,
@@ -55,6 +56,11 @@ DEFAULT_ADVANCED: dict[str, Any] = {
     "followupStrategy": "moderate",  # moderate 适度 / active 积极 / conservative 保守
     "roleMemory": True,
     "maxDurationMin": 30,
+    "speechRate": "normal",  # slow 偏慢 / normal 标准 / fast 偏快
+    "allowInterrupt": True,
+    "autoEvaluate": True,
+    "keepRecording": True,
+    "autoFollowup": False,
 }
 
 
@@ -101,7 +107,7 @@ def _seed_roles() -> list[Role]:
             avatar="zhao",
             voice="知蓝_多情感",
             description="25岁，白领，乐观开朗，未婚未育",
-            tags=["风险敏感型", "收益敏感型"],
+            tags=["乐观开朗", "未婚未育"],
             custom_fields=[],
             builtin=True,
         ),
@@ -112,8 +118,8 @@ def _seed_roles() -> list[Role]:
             group_name="未分组",
             avatar="liu",
             voice="小刚",
-            description="互联网行业小白，性格稳健，有礼貌，27岁，收入水平中等",
-            tags=["流动性敏感型", "中高购买力"],
+            description="32岁，私营业主，理性谨慎，已婚",
+            tags=["理性谨慎", "已婚"],
             custom_fields=[],
             builtin=True,
         ),
@@ -124,33 +130,39 @@ def _seed_scripts() -> list[tuple[Script, list[int]]]:
     finance_nodes = [
         _node(
             1,
-            "开场询问",
-            "客户主动去说：“我想了解一下咱们的理财产品，你这有什么推荐的吗？”",
-            "销售人员需要明确客户沟通的目的，例如了解客户的投资需求和目标。",
+            "开场问候与自我介绍",
+            "客户接听电话后说：“你好，我想了解一下咱们的理财产品，你这有什么推荐的吗？”",
+            "销售人员能够礼貌开场、自我介绍并说明回访来意。",
         ),
         _node(
             2,
-            "理财产品类型了解",
-            "客户进一步追问：“你们这都有哪些类型的理财产品？稳健一点的和收益高一点的有什么区别？”",
-            "销售人员能够清晰介绍产品类型，并结合客户需求进行初步匹配。",
+            "了解资金规划",
+            "客户表示：“我手头有一笔闲钱，想先了解一下资金怎么规划比较合适。”",
+            "销售人员能够通过提问了解客户的资金规模、使用期限与流动性需求。",
         ),
         _node(
             3,
-            "风险等级确认",
-            "客户表达对风险的关注：“这些产品的风险等级是怎么划分的？我这种承受能力一般的人适合哪一类？”",
-            "销售人员准确说明风险等级，并完成风险承受能力评估与适当性匹配。",
+            "介绍理财产品类型",
+            "客户询问：“你们这都有哪些类型的理财产品？稳健一点的和收益高一点的有什么区别？”",
+            "销售人员清晰介绍产品类型，并结合客户需求初步匹配。",
         ),
         _node(
             4,
-            "短期与中长期产品对比",
-            "客户询问期限和流动性：“短期和中长期的产品有什么区别？急用钱的话能不能取出来？”",
-            "销售人员能围绕期限、流动性、收益与风险进行对比说明，不夸大收益。",
+            "说明风险与期限",
+            "客户表达对风险的关注：“这些产品的风险等级是怎么划分的？期限是多久？”",
+            "销售人员准确说明风险等级与产品期限，并完成风险承受能力评估。",
         ),
         _node(
             5,
-            "促成成交",
-            "客户询问购买细节：“起购金额是多少？如果我觉得合适的话，要怎么买？”",
-            "销售人员说明起购金额与购买流程，并合规促成，不承诺收益。",
+            "回应收益与保本疑问",
+            "客户追问：“收益大概能到多少？比银行定期高吗？保本吗？”",
+            "销售人员合规说明收益与风险，不承诺保本保收益。",
+        ),
+        _node(
+            6,
+            "约定下一步沟通",
+            "客户表示：“好的，我再考虑一下，后续怎么联系你？”",
+            "销售人员约定下一步沟通时间与方式，并做好客户跟进记录。",
         ),
     ]
     insurance_nodes = [
@@ -194,17 +206,17 @@ def _seed_scripts() -> list[tuple[Script, list[int]]]:
         agent_key="online_cs",
         agent_name="线上客服",
         scene={
-            "scene": "金融理财产品营销场景",
+            "scene": "理财经理电话回访场景，大模型扮演有理财需求的客户，学员扮演理财客户经理。",
             "yourRole": "你扮演对金融理财产品感兴趣的客户，用户扮演金融理财产品销售；",
             "communication": "面对面",
             "task": "你作为客户，想了解金融理财产品，你向销售询问理财产品种类，确认理财产品的风险等级，你向销售人员询问收益波动的理解和流动性需求匹配的产品，你询问产品的起购金额，最后你根据体验情况，决定是否购买产品。",
         },
-        knowledge_file={"name": "理财产品营销.xlsx", "status": "已完成"},
+        knowledge_file={"name": "理财产品手册.docx", "status": "已完成"},
         script_tags=copy.deepcopy(DEFAULT_SCRIPT_TAGS),
         customer_tags=copy.deepcopy(DEFAULT_CUSTOMER_TAGS),
         framework={
-            "theme": "金融理财产品营销场景，销售向客户介绍金融理财产品，客户需要了解产品的权益、优势、风险、交费期限和方式等信息，最终决定是否购买。",
-            "fileName": "理财产品营销.xlsx",
+            "theme": "理财经理回访场景：开场破冰 → 了解资金规划 → 介绍理财产品类型 → 说明风险与期限 → 回应收益与保本疑问 → 约定下一步沟通",
+            "fileName": "理财产品手册.docx",
             "nodes": finance_nodes,
         },
         rubric=_make_rubric("理财产品营销", "产品营销"),
@@ -244,10 +256,13 @@ def _seed_scripts() -> list[tuple[Script, list[int]]]:
 
 
 def _seed_tasks(script_objs: dict[int, tuple[Script, list[int]]]) -> list[Task]:
+    # 学员范围显式包含演示学员（test / 周天 / 林可 / 陈小满 / 张一鸣），确保学员端可见任务
     scope_users = [
-        {"id": 1, "name": "未分组", "type": "机构", "joinedAt": "2025-08-27 09:43:12"},
-        {"id": 2, "name": "培训", "type": "机构", "joinedAt": "2025-08-27 09:43:12"},
-        {"id": 3, "name": "admin [admin]", "type": "学员", "joinedAt": "2025-10-11 17:50:02"},
+        {"id": 4, "name": "test", "type": "学员", "joinedAt": "2025-10-12 09:12:30"},
+        {"id": 5, "name": "周天", "type": "学员", "joinedAt": "2025-10-18 14:22:08"},
+        {"id": 6, "name": "林可", "type": "学员", "joinedAt": "2025-10-21 16:40:51"},
+        {"id": 7, "name": "陈小满", "type": "学员", "joinedAt": "2025-08-27 09:43:12"},
+        {"id": 8, "name": "张一鸣", "type": "学员", "joinedAt": "2025-08-27 09:43:12"},
     ]
 
     def snapshot(script_id: int) -> dict[str, Any]:
@@ -295,7 +310,7 @@ def _seed_tasks(script_objs: dict[int, tuple[Script, list[int]]]) -> list[Task]:
             node_hint=True,
             speech_hint=False,
             allow_evaluation=True,
-            scope_users=copy.deepcopy(scope_users[:2]),
+            scope_users=copy.deepcopy(scope_users),
             default_role_id=102,
             script_snapshot=snapshot(2672),
             created_at="2025-09-12 10:30:00",
@@ -499,6 +514,57 @@ def _seed_sops() -> list[SopScript]:
     ]
 
 
+def _seed_pushes() -> list[PushCampaign]:
+    """A13 智能运营样张：3 条学习推送（2 进行中 / 1 已结束，累计触达 106、打开 77 → 73%）。"""
+    return [
+        PushCampaign(
+            id=1,
+            title="12月理财新品冲刺 · 每日一练",
+            schedule="每日 09:00",
+            target_org="金融事业部",
+            target_team="理财团队",
+            channels=["站内", "企微"],
+            reach_count=42,
+            open_count=31,
+            status="进行中",
+            content="每日一练：金融理财产品营销场景，重点练习风险等级确认与适当性匹配。",
+            task_id=9001,
+            created_at="2026-12-22 09:00:00",
+            updated_at="2026-12-22 09:00:00",
+        ),
+        PushCampaign(
+            id=2,
+            title="保险客服合规话术强化周",
+            schedule="12-22 至 12-28",
+            target_org="金融事业部",
+            target_team="保险团队",
+            channels=["站内"],
+            reach_count=38,
+            open_count=24,
+            status="进行中",
+            content="保险客服话术强化：如实告知、等待期与免赔额说明，避免承诺收益。",
+            task_id=9002,
+            created_at="2026-12-22 09:00:00",
+            updated_at="2026-12-22 09:00:00",
+        ),
+        PushCampaign(
+            id=3,
+            title="新人 30 天通关计划 · 第 2 阶段",
+            schedule="12-15 起",
+            target_org="零售业务部",
+            target_team="门店团队",
+            channels=["企微"],
+            reach_count=26,
+            open_count=22,
+            status="已结束",
+            content="新人通关计划第 2 阶段：完成门店基础对练任务并达标。",
+            task_id=9001,
+            created_at="2026-12-15 09:00:00",
+            updated_at="2026-12-22 09:00:00",
+        ),
+    ]
+
+
 def seed_all(db: Session) -> None:
     """写入完整演示数据（不提交事务，由调用方 commit）。"""
     for u in SCOPE_USERS:
@@ -522,6 +588,8 @@ def seed_all(db: Session) -> None:
         db.add(asset)
     for sop in _seed_sops():
         db.add(sop)
+    for push in _seed_pushes():
+        db.add(push)
 
     for role in _seed_roles():
         db.add(role)
@@ -547,6 +615,17 @@ def ensure_seed(db: Session) -> bool:
     if count > 0:
         return False
     seed_all(db)
+    db.commit()
+    return True
+
+
+def ensure_push_seed(db: Session) -> bool:
+    """老库升级：学习推送表为空时补齐样张推送记录。"""
+    count = db.scalar(select(func.count()).select_from(PushCampaign)) or 0
+    if count > 0:
+        return False
+    for push in _seed_pushes():
+        db.add(push)
     db.commit()
     return True
 

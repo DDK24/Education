@@ -71,24 +71,6 @@ def scope_users(db: Session = Depends(get_db), _: User = Depends(require_teacher
     return [{"id": u.id, "name": u.name, "type": u.type, "joinedAt": u.joined_at} for u in rows]
 
 
-@router.get("/api/users")
-def list_users(db: Session = Depends(get_db), _: User = Depends(require_teacher)) -> list[dict]:
-    """配置中心 · 组织与账号（只读）：用户列表。"""
-    rows = db.scalars(select(User).order_by(User.id)).all()
-    return [
-        {
-            "id": u.id,
-            "name": u.name,
-            "username": u.username or "",
-            "role": u.role,
-            "type": u.type,
-            "group": u.group_name or "未分组",
-            "joinedAt": u.joined_at,
-        }
-        for u in rows
-    ]
-
-
 @router.get("/api/config/status")
 def config_status(db: Session = Depends(get_db), _: User = Depends(require_teacher)) -> dict:
     """配置中心 · 基础配置（只读）：模型 / 音色 / 限流参数。"""

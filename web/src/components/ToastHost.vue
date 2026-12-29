@@ -39,11 +39,11 @@ import { toasts } from '@/composables/feedback'
   color: var(--ink);
   font-size: 13px;
   box-shadow: 0 8px 28px rgba(40, 66, 130, 0.16);
-  border: 1px solid #e8eef8;
+  border: 1px solid #E9EFFF;
 }
-.toast.success { color: #15803d; border-color: #c9efd9; background: #f4fcf7; }
-.toast.error { color: #d33c3c; border-color: #ffd6d6; background: #fff7f7; }
-.toast.info { color: #365ecc; border-color: #d7e4ff; background: #f5f9ff; }
+.toast.success { color: #0E8A76; border-color: #E1F2ED; background: #E1F2ED; }
+.toast.error { color: #C0392B; border-color: #FDECEA; background: #FDECEA; }
+.toast.info { color: #1657E9; border-color: #E9EFFF; background: #FAF8F3; }
 .toast-enter-active, .toast-leave-active { transition: all 0.22s ease; }
 .toast-enter-from, .toast-leave-to { opacity: 0; transform: translateY(-8px); }
 </style>

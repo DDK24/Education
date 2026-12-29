@@ -2,24 +2,16 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
-  ArrowDown,
   ArrowUp,
   ChevronDown,
-  ChevronRight,
-  CirclePlus,
-  CopyPlus,
   FileSpreadsheet,
   Maximize2,
   Minimize2,
+  Paperclip,
   Pencil,
-  PlayCircle,
-  Plus,
   RotateCcw,
-  RotateCw,
   SlidersHorizontal,
-  Sparkles,
   Tag,
-  Trash2,
   UserRound,
   Wand2,
   X,
@@ -29,7 +21,7 @@ import UserAvatar from '@/components/UserAvatar.vue'
 import RadarChart from '@/components/RadarChart.vue'
 import NewRoleDialog from './NewRoleDialog.vue'
 import { api } from '@/api'
-import type { FrameworkNode, RoleProfile, Script, ScriptScene } from '@/api/types'
+import type { DocumentItem, FrameworkNode, RoleProfile, Script, ScriptAdvanced, ScriptScene } from '@/api/types'
 import { CUSTOMER_TAGS, SCRIPT_TAGS } from '@/data/constants'
 import { toast, confirmDialog } from '@/composables/feedback'
 import { confirmLeave } from '@/composables/useUnsavedGuard'
@@ -97,20 +89,68 @@ const agentOptions = [
 const rubricTemplates = ['理财产品营销', '保险客服能力', '门店导购能力']
 
 const allRoles = ref<RoleProfile[]>([])
+function roleAge(r: RoleProfile) {
+  const m = (r.desc || '').match(/(\d{1,2})\s*岁/)
+  return m ? `${m[1]} 岁` : ''
+}
+function roleJob(r: RoleProfile) {
+  const parts = (r.desc || '')
+    .split(/[，,。；;、\s]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+  const job = parts.find(
+    (p) => !/\d+\s*岁/.test(p) && !/(性格|乐观|开朗|内向|未婚|已婚|未育|稳健|礼貌|收入|学历|兴趣)/.test(p)
+  )
+  if (job) return job
+  return r.group && r.group !== '未分组' ? r.group : ''
+}
+function roleMeta(r: RoleProfile) {
+  return [r.gender, roleAge(r), roleJob(r)].filter(Boolean).join(' · ')
+}
+function roleCardTags(r: RoleProfile) {
+  if (r.tags?.length) return r.tags.slice(0, 4)
+  const job = roleJob(r)
+  return (r.desc || '')
+    .split(/[，,。；;、\s]+/)
+    .map((s) => s.trim())
+    .filter((t) => t && !/\d+\s*岁/.test(t) && t !== job)
+    .slice(0, 4)
+}
+const DEFAULT_ADVANCED: ScriptAdvanced = {
+  followupStrategy: 'moderate',
+  roleMemory: true,
+  maxDurationMin: 30,
+  speechRate: 'normal',
+  allowInterrupt: true,
+  autoEvaluate: true,
+  keepRecording: true,
+  autoFollowup: false,
+}
+const speechRateOptions: { value: ScriptAdvanced['speechRate']; label: string }[] = [
+  { value: 'slow', label: '偏慢' },
+  { value: 'normal', label: '标准' },
+  { value: 'fast', label: '偏快' },
+]
+const durationOptions = computed(() => {
+  const base = [15, 20, 30, 45, 60]
+  const cur = Number(draft.value?.advanced?.maxDurationMin ?? 30)
+  if (cur > 0 && !base.includes(cur)) return [...base, cur].sort((a, b) => a - b)
+  return base
+})
 const roleLibOpen = ref(false)
 const newRoleOpen = ref(false)
+const docPickerOpen = ref(false)
+const knowledgeDocs = ref<DocumentItem[]>([])
 const genLoading = ref(false)
 const polishLoading = ref('')
 const saving = ref(false)
-const advancedOpen = ref(false)
 const savedSnapshot = ref('')
-const frameSettingsOpen = ref(false)
 const frameSettings = reactive({ nodeCount: 0, granularity: 'medium', includeIndicator: true })
-const nodeSettingsId = ref<string | null>(null)
+const selectedNodeId = ref<string | null>(null)
 const pvFull = ref(false)
 const dirty = computed(() => !!savedSnapshot.value && !!draft.value && JSON.stringify(draft.value) !== savedSnapshot.value)
-function toggleNodeSettings(id: string) {
-  nodeSettingsId.value = nodeSettingsId.value === id ? null : id
+function selectNode(id: string) {
+  selectedNodeId.value = id
 }
 
 // 预览调试
@@ -126,6 +166,7 @@ const boundRoles = computed(() => {
   if (!draft.value) return []
   return draft.value.roleIds.map((id) => allRoles.value.find((r) => r.id === id)).filter(Boolean) as RoleProfile[]
 })
+const defaultRole = computed(() => boundRoles.value[0] || null)
 const pvRole = computed(() => {
   return boundRoles.value.find((r) => r.id === pvRoleId.value) || boundRoles.value[0] || null
 })
@@ -137,14 +178,14 @@ watch(
   async (v) => {
     if (!v || !props.script) return
     draft.value = clone(props.script)
-    if (!draft.value.advanced) {
-      draft.value.advanced = { followupStrategy: 'moderate', roleMemory: true, maxDurationMin: 30 }
-    }
+    const adv: ScriptAdvanced = { ...DEFAULT_ADVANCED, ...(draft.value.advanced || {}) }
+    if (!speechRateOptions.some((o) => o.value === adv.speechRate)) adv.speechRate = 'normal'
+    draft.value.advanced = adv
     originalRubricPrompt.value = props.script.rubric.overallPrompt
     sceneText.value = composeScene(props.script.scene)
     active.value = 'scene'
     showTags.value = false
-    advancedOpen.value = false
+    docPickerOpen.value = false
     genLoading.value = false
     polishLoading.value = ''
     try {
@@ -156,9 +197,8 @@ watch(
       // 新建剧本默认不自动绑定，由用户选择
     }
     pvRoleId.value = draft.value.roleIds[0] || null
+    selectedNodeId.value = draft.value.framework.nodes[0]?.id || null
     savedSnapshot.value = JSON.stringify(draft.value)
-    frameSettingsOpen.value = false
-    nodeSettingsId.value = null
     pvFull.value = false
     resetPreview(true)
     await nextTick()
@@ -190,9 +230,13 @@ function parseScene(text: string): ScriptScene {
   return out
 }
 
+const sceneSubtitle = computed(() => {
+  const raw = (draft.value?.scene as any)?.scene || ''
+  return String(raw).split('\n')[0].slice(0, 60)
+})
+
 function go(key: string) {
   active.value = key
-  if (key === 'advanced') advancedOpen.value = true
   const el = document.getElementById('ed-sec-' + key)
   if (el && scrollEl.value) {
     scrollEl.value.scrollTo({ top: el.offsetTop - 10, behavior: 'smooth' })
@@ -229,6 +273,7 @@ async function onFilePicked(e: Event) {
     const res = await api.uploadKnowledge(draft.value.id, file)
     draft.value.knowledgeFile = { name: res.name, status: res.status, docId: res.docId, chars: res.chars }
     draft.value.framework.fileName = res.name
+    docPickerOpen.value = false
     if (res.status === '已完成') toast(`文档解析完成，已提取 ${res.chars} 字`, 'success')
     else toast('文档已上传，但解析失败，请检查文件内容', 'error')
   } catch (err: any) {
@@ -250,11 +295,18 @@ function toggleTag(list: 'script' | 'customer', tag: string) {
 /* ---------------- 角色 ---------------- */
 function removeRole(id: number) {
   if (!draft.value) return
+  const wasDefault = draft.value.roleIds[0] === id
   draft.value.roleIds = draft.value.roleIds.filter((r) => r !== id)
-  if (pvRoleId.value === id) {
+  if (pvRoleId.value === id || wasDefault) {
     pvRoleId.value = draft.value.roleIds[0] || null
     resetPreview()
   }
+}
+function setDefaultRole(id: number) {
+  if (!draft.value || draft.value.roleIds[0] === id) return
+  draft.value.roleIds = [id, ...draft.value.roleIds.filter((r) => r !== id)]
+  pvRoleId.value = id
+  resetPreview()
 }
 function toggleBindRole(role: RoleProfile) {
   if (!draft.value) return
@@ -273,6 +325,20 @@ async function onRoleCreated(role: RoleProfile) {
 }
 
 /* ---------------- 会话框架 ---------------- */
+async function openDocPicker() {
+  docPickerOpen.value = true
+  try {
+    knowledgeDocs.value = await api.listDocuments()
+  } catch (e) {
+    knowledgeDocs.value = []
+  }
+}
+function pickKnowledgeDoc(doc: DocumentItem) {
+  if (!draft.value) return
+  draft.value.knowledgeFile = { name: doc.filename, status: doc.status, docId: doc.id, chars: doc.chars }
+  draft.value.framework.fileName = doc.filename
+  docPickerOpen.value = false
+}
 function resequence() {
   if (!draft.value) return
   draft.value.framework.nodes.forEach((n, i) => (n.seq = i + 1))
@@ -287,6 +353,7 @@ function addNode() {
     indicator: '',
   }
   draft.value.framework.nodes.push(n)
+  selectedNodeId.value = n.id
   nextTick(() => {
     const el = document.getElementById('ed-sec-frame')
     if (el && scrollEl.value) scrollEl.value.scrollTo({ top: el.offsetHeight + el.offsetTop, behavior: 'smooth' })
@@ -294,24 +361,20 @@ function addNode() {
 }
 async function removeNode(idx: number) {
   if (!draft.value) return
+  const target = draft.value.framework.nodes[idx]
+  if (!target) return
   const ok = await confirmDialog({
     title: '删除节点',
-    message: `确定删除节点「${draft.value.framework.nodes[idx].title}」吗？删除后该节点对应的评价要点也会一并移除。`,
+    message: `确定删除节点「${target.title}」吗？删除后该节点对应的评价要点也会一并移除。`,
     okText: '删除',
     danger: true,
   })
   if (!ok || !draft.value) return
   draft.value.framework.nodes.splice(idx, 1)
   resequence()
-}
-function moveNode(idx: number, dir: -1 | 1) {
-  if (!draft.value) return
-  const target = idx + dir
-  const list = draft.value.framework.nodes
-  if (target < 0 || target >= list.length) return
-  const [item] = list.splice(idx, 1)
-  list.splice(target, 0, item)
-  resequence()
+  if (selectedNodeId.value === target.id) {
+    selectedNodeId.value = draft.value.framework.nodes[0]?.id || null
+  }
 }
 async function regenerateFramework() {
   if (!draft.value || genLoading.value) return
@@ -333,7 +396,7 @@ async function regenerateFramework() {
     draft.value.framework.theme = res.theme
     draft.value.framework.nodes = res.nodes
     draft.value.framework.fileName = draft.value.knowledgeFile?.name || draft.value.framework.fileName
-    frameSettingsOpen.value = false
+    selectedNodeId.value = draft.value.framework.nodes[0]?.id || null
     toast('会话框架已重新生成', 'success')
   } catch (e: any) {
     toast(e.message || '生成失败，请稍后重试', 'error')
@@ -405,10 +468,6 @@ async function sendPreview() {
     scrollChat()
   }
 }
-function pickPreviewNodeHint() {
-  resetPreview()
-  toast('预览已按当前框架刷新')
-}
 function onPreviewKeydown(e: KeyboardEvent) {
   if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
     e.preventDefault()
@@ -461,17 +520,29 @@ defineExpose({ updateMeta })
     <transition name="fade">
       <div v-if="modelValue && draft" class="ed-overlay">
         <div class="editor">
-          <header class="ed-head">
-            <div class="ed-title">
-              <span>{{ draft.name }}</span>
-              <button class="ed-pencil" title="编辑剧本信息" @click="emit('edit-meta')"><Pencil :size="13" /></button>
+          <div class="se-pagehead">
+            <button class="se-back" @click="close">‹ 返回剧本库</button>
+            <div class="se-titlebar">
+              <div class="se-title-left">
+                <div class="se-title-row">
+                  <h1>{{ draft.name }}</h1>
+                  <span class="tag green">启用中</span>
+                  <span class="tag blue">{{ draft.agentType || '通用 / 线上营销' }}</span>
+                </div>
+                <p class="se-sub">{{ sceneSubtitle || '理财经理电话回访场景，大模型扮演有理财需求的客户，学员扮演理财客户经理。' }}</p>
+              </div>
+              <div class="se-actions">
+                <button class="btn btn-outline" @click="close">取消</button>
+                <button class="btn btn-outline" @click="resetPreview()">重置预览</button>
+                <button class="btn btn-primary" :disabled="saving" @click="save">{{ saving ? '保存中…' : '保存' }}</button>
+              </div>
             </div>
-            <button class="ed-close" title="关闭" @click="close"><X :size="19" /></button>
-          </header>
+          </div>
 
           <div class="ed-body">
             <!-- 左侧锚点 -->
             <aside class="ed-anchors">
+              <div class="anchor-title">剧本配置</div>
               <button
                 v-for="s in sections"
                 :key="s.key"
@@ -481,13 +552,14 @@ defineExpose({ updateMeta })
               >
                 {{ s.label }}
               </button>
+              <div class="anchor-note">五个页签各自成页，可点击跳转</div>
             </aside>
 
             <!-- 中间内容 -->
             <div class="ed-main">
               <div ref="scrollEl" class="ed-scroll">
                 <!-- 场景设置 -->
-                <section id="ed-sec-scene" class="sec">
+                <section v-if="active === 'scene'" id="ed-sec-scene" class="sec">
                   <div class="sec-head">
                     <ChevronDown :size="16" />
                     <h3>场景设置</h3>
@@ -595,25 +667,42 @@ defineExpose({ updateMeta })
                 </section>
 
                 <!-- 角色设置 -->
-                <section id="ed-sec-role" class="sec">
-                  <div class="sec-head between">
-                    <div class="sec-head-left">
-                      <ChevronDown :size="16" />
-                      <h3>角色设置</h3>
-                    </div>
-                    <div class="head-links">
-                      <button class="link" @click="roleLibOpen = true"><UserRound :size="13" /> 角色库</button>
-                      <button class="link" @click="newRoleOpen = true"><CirclePlus :size="13" /> 新建</button>
+                <section v-if="active === 'role'" id="ed-sec-role" class="sec role-sec">
+                  <div class="tab-head">
+                    <h3>角色设置</h3>
+                    <p class="tab-sub">配置 AI 客户与学员的角色卡。一个剧本可以挂多个角色，对练任务会绑定其中一位作为客户。</p>
+                  </div>
+
+                  <div class="role-bind-row">
+                    <span class="role-bind-label">本次对练绑定：</span>
+                    <span v-if="defaultRole" class="role-bind-pill">{{ defaultRole.name }} · 当前客户</span>
+                    <span v-else class="role-bind-empty">暂未绑定客户角色</span>
+                    <div class="role-bind-actions">
+                      <button class="fig-btn-outline" @click="roleLibOpen = true">角色库</button>
+                      <button class="fig-btn-blue" @click="newRoleOpen = true">＋ 新建角色</button>
                     </div>
                   </div>
-                  <div v-if="boundRoles.length" class="role-cards">
-                    <div v-for="r in boundRoles" :key="r.id" class="role-card">
-                      <UserAvatar :avatarKey="r.avatar" :size="46" />
-                      <div class="rc-info">
-                        <div class="rc-name">{{ r.name }}</div>
-                        <div class="rc-sub">{{ r.gender }} · {{ r.group }}</div>
+
+                  <div v-if="boundRoles.length" class="fig-role-list">
+                    <div v-for="(r, idx) in boundRoles" :key="r.id" class="fig-role-card">
+                      <div class="fig-role-avatar" :class="idx % 2 ? 'blue' : 'orange'">{{ (r.name || '客').slice(0, 1) }}</div>
+                      <div class="fig-role-main">
+                        <div class="fig-role-name-row">
+                          <span class="fig-role-name">{{ r.name }}</span>
+                          <span v-if="idx === 0" class="default-badge">默认客户</span>
+                        </div>
+                        <div class="fig-role-meta">{{ roleMeta(r) }}</div>
+                        <div v-if="roleCardTags(r).length" class="fig-role-tags">
+                          <span v-for="t in roleCardTags(r)" :key="t">{{ t }}</span>
+                        </div>
+                        <div v-if="idx === 0" class="fig-role-default-tip">对练页与预览调试将使用这位客户角色</div>
+                        <button v-else class="fig-role-set-default" @click="setDefaultRole(r.id)">设为默认客户</button>
                       </div>
-                      <button class="rc-remove" title="移除角色" @click="removeRole(r.id)"><X :size="12" /></button>
+                      <div class="fig-role-actions">
+                        <button title="在角色库中查看" @click="roleLibOpen = true">编辑</button>
+                        <span class="fig-role-dot">·</span>
+                        <button title="从当前剧本移除" @click="removeRole(r.id)">删除</button>
+                      </div>
                     </div>
                   </div>
                   <div v-else class="role-empty">
@@ -622,110 +711,83 @@ defineExpose({ updateMeta })
                     <span class="muted">或</span>
                     <button class="link" @click="newRoleOpen = true">新建角色</button>
                   </div>
+
+                  <div class="info-banner role-info">
+                    <span class="info-i">i</span>
+                    <p>「场景描述」里的「你的角色」描述的是客户性格与处境，角色卡决定对练页展示的头像、称呼与客户画像。两边保持一致，体验最自然。</p>
+                  </div>
+
+                  <div class="role-foot-row">
+                    <span>需要更多角色？从角色库一键引用，或新建一个专属客户。</span>
+                    <button class="fig-btn-soft" @click="roleLibOpen = true">打开角色库</button>
+                  </div>
                 </section>
 
                 <!-- 会话框架 -->
-                <section id="ed-sec-frame" class="sec">
-                  <div class="sec-head between">
-                    <div class="sec-head-left">
-                      <ChevronDown :size="16" />
-                      <h3>会话框架</h3>
+                <section v-if="active === 'frame'" id="ed-sec-frame" class="sec frame-sec">
+                  <div class="tab-head">
+                    <h3>会话框架</h3>
+                    <p class="tab-sub">框架决定这通电话的推进节奏：先聊什么、后聊什么、在哪些节点必须完成关键动作。</p>
+                  </div>
+
+                  <div class="frame-two-col">
+                    <div class="fig-fld">
+                      <label class="fig-label">框架来源文档</label>
+                      <button class="fig-box fig-pick-box" title="点击选择知识库文档" @click="openDocPicker">
+                        <span class="fig-box-text">{{ draft.knowledgeFile?.name || draft.framework.fileName || '选择知识库文档' }}</span>
+                      </button>
                     </div>
-                    <div class="frame-tools">
-                      <button class="file-pill">
-                        {{ draft.framework.fileName || draft.knowledgeFile?.name || '未关联话术文档' }}
-                        <ChevronDown :size="12" />
-                      </button>
-                      <div class="frame-set-wrap">
-                        <button class="icon-btn" :class="{ on: frameSettingsOpen }" title="框架设置" @click="frameSettingsOpen = !frameSettingsOpen"><SlidersHorizontal :size="14" /></button>
-                        <transition name="fade">
-                          <div v-if="frameSettingsOpen" class="frame-set-pop">
-                            <div class="fsp-title">框架生成设置</div>
-                            <label class="fsp-row">
-                              <span>节点数量</span>
-                              <select v-model.number="frameSettings.nodeCount" class="sel fsp-sel">
-                                <option :value="0">默认（按颗粒度）</option>
-                                <option v-for="n in [4, 5, 6, 7, 8]" :key="n" :value="n">{{ n }} 个节点</option>
-                              </select>
-                            </label>
-                            <label class="fsp-row">
-                              <span>生成颗粒度</span>
-                              <select v-model="frameSettings.granularity" class="sel fsp-sel">
-                                <option value="coarse">粗略（约 4 节点）</option>
-                                <option value="medium">适中（约 6 节点）</option>
-                                <option value="fine">细致（约 8 节点）</option>
-                              </select>
-                            </label>
-                            <label class="fsp-check">
-                              <input v-model="frameSettings.includeIndicator" type="checkbox" />
-                              <span>同时生成每个节点的评价指标</span>
-                            </label>
-                            <div class="fsp-tip">设置会在下次「AI 重新生成」时生效。</div>
-                            <div class="fsp-foot">
-                              <button class="link" @click="frameSettingsOpen = false">完成</button>
-                            </div>
-                          </div>
-                        </transition>
-                      </div>
-                      <button class="icon-btn" title="刷新" @click="resetPreview()"><RotateCw :size="14" /></button>
-                      <button class="link ai-regen" :disabled="genLoading" @click="regenerateFramework">
-                        <Sparkles :size="13" /> AI 重新生成
-                      </button>
+                    <div class="fig-fld">
+                      <label class="fig-label">节点数量</label>
+                      <div class="fig-box fig-readonly">{{ nodes.length }} 个会话节点</div>
                     </div>
                   </div>
 
-                  <div class="block-label">框架主题</div>
-                  <textarea v-model="draft.framework.theme" class="theme-box" rows="3" placeholder="AI 将根据场景与话术文档生成框架主题"></textarea>
+                  <div class="frame-theme-head">
+                    <label class="fig-label">框架主题</label>
+                    <button class="fig-btn-soft sm" :disabled="genLoading" @click="regenerateFramework">
+                      <span v-if="genLoading" class="spinner" style="width: 12px; height: 12px" />
+                      {{ genLoading ? '生成中…' : 'AI 重新生成' }}
+                    </button>
+                  </div>
+                  <textarea
+                    v-model="draft.framework.theme"
+                    class="fig-textarea"
+                    rows="3"
+                    placeholder="AI 将根据场景与话术文档生成框架主题"
+                  ></textarea>
 
+                  <div class="frame-divider"></div>
+                  <div class="frame-node-head">
+                    <h4>会话节点</h4>
+                    <button class="fig-btn-outline sm" :disabled="genLoading" @click="addNode">＋ 添加节点</button>
+                  </div>
                   <div v-if="genLoading" class="gen-loading">
                     <span class="spinner" /> AI 正在生成会话框架，请稍候…
                   </div>
-                  <template v-else>
-                    <div v-for="(n, i) in draft.framework.nodes" :key="n.id" class="node-card">
-                      <div class="node-head">
-                        <div class="node-title-wrap">
-                          <span class="node-seq">{{ i + 1 }}.</span>
-                          <input v-model="n.title" class="node-title-input" placeholder="节点标题" />
-                        </div>
-                        <div class="node-acts">
-                          <button class="icon-btn sm" title="预览该节点" @click="pickPreviewNodeHint"><PlayCircle :size="14" /></button>
-                          <button class="icon-btn sm" title="上移节点" :disabled="i === 0" @click="moveNode(i, -1)"><ArrowUp :size="14" /></button>
-                          <button class="icon-btn sm" title="下移节点" :disabled="i === draft.framework.nodes.length - 1" @click="moveNode(i, 1)"><ArrowDown :size="14" /></button>
-                          <button class="icon-btn sm" :class="{ on: nodeSettingsId === n.id }" title="节点设置" @click="toggleNodeSettings(n.id)"><SlidersHorizontal :size="14" /></button>
-                          <button class="icon-btn sm danger" title="删除节点" @click="removeNode(i)"><Trash2 :size="14" /></button>
-                        </div>
-                      </div>
-                      <div v-if="nodeSettingsId === n.id" class="node-set-panel">
-                        <label class="nsp-check">
-                          <input v-model="n.required" type="checkbox" />
-                          <span>必须覆盖该节点（未覆盖不进入下一节点）</span>
-                        </label>
-                        <label class="nsp-row">
-                          <span>最多追问次数</span>
-                          <input v-model.number="n.followupLimit" class="ipt nsp-ipt" type="number" min="0" max="10" />
-                          <em>0 表示不限制</em>
-                        </label>
-                        <label class="nsp-row">
-                          <span>节点提示</span>
-                          <input v-model="n.hint" class="ipt nsp-ipt wide" maxlength="120" placeholder="学员端该节点的引导提示（可选）" />
-                        </label>
-                        <div class="nsp-tip">节点设置随剧本保存，用于预览调试与学员端对练时的节点引导。</div>
-                      </div>
-                      <div class="node-row">
-                        <div class="node-label">框架描述：</div>
-                        <textarea v-model="n.desc" class="node-input" rows="2" placeholder="描述客户在该节点的典型话术或行为"></textarea>
-                      </div>
-                      <div class="node-row">
-                        <div class="node-label">评价指标：</div>
-                        <textarea v-model="n.indicator" class="node-input" rows="2" placeholder="描述该节点对应的评价要点"></textarea>
-                      </div>
+                  <div v-else class="frame-node-list">
+                    <div
+                      v-for="(n, i) in draft.framework.nodes"
+                      :key="n.id"
+                      class="frame-node"
+                      :class="{ active: selectedNodeId === n.id }"
+                      @click="selectNode(n.id)"
+                    >
+                      <span class="frame-node-seq" :class="{ active: selectedNodeId === n.id }">{{ i + 1 }}</span>
+                      <input
+                        v-model="n.title"
+                        class="frame-node-input"
+                        placeholder="节点标题"
+                        @focus="selectNode(n.id)"
+                      />
+                      <button class="frame-node-del" @click.stop="removeNode(i)">删除</button>
                     </div>
-                    <button class="add-node" @click="addNode"><Plus :size="14" /> 新增节点</button>
-                  </template>
+                    <div v-if="!draft.framework.nodes.length" class="frame-node-empty">还没有会话节点，点击右上角「添加节点」开始配置</div>
+                  </div>
                 </section>
 
                 <!-- 能力雷达 -->
-                <section id="ed-sec-rubric" class="sec">
+                <section v-if="active === 'rubric'" id="ed-sec-rubric" class="sec">
                   <div class="sec-head">
                     <ChevronDown :size="16" />
                     <h3>能力雷达 <span class="help-dot">?</span></h3>
@@ -760,39 +822,104 @@ defineExpose({ updateMeta })
                 </section>
 
                 <!-- 高级设置 -->
-                <section id="ed-sec-advanced" class="sec">
-                  <button class="adv-head" @click="advancedOpen = !advancedOpen">
-                    <component :is="advancedOpen ? ChevronDown : ChevronRight" :size="16" />
+                <section v-if="active === 'advanced'" id="ed-sec-advanced" class="sec adv-sec">
+                  <div class="tab-head">
                     <h3>高级设置</h3>
-                  </button>
-                  <div v-if="advancedOpen" class="adv-panel">
-                    <div class="adv-row">
-                      <span class="adv-label">追问策略</span>
-                      <label class="radio-pill">
-                        <input v-model="draft.advanced.followupStrategy" type="radio" name="adv-follow" value="moderate" /> 适度追问
-                      </label>
-                      <label class="radio-pill">
-                        <input v-model="draft.advanced.followupStrategy" type="radio" name="adv-follow" value="active" /> 积极追问
-                      </label>
-                      <label class="radio-pill">
-                        <input v-model="draft.advanced.followupStrategy" type="radio" name="adv-follow" value="conservative" /> 保守追问
-                      </label>
-                    </div>
-                    <div class="adv-row">
-                      <span class="adv-label">角色记忆</span>
-                      <label class="switch-pill">
-                        <input v-model="draft.advanced.roleMemory" type="checkbox" />
-                        <span>{{ draft.advanced.roleMemory ? '已开启：多轮对话中记住客户此前表达的信息，保持一致' : '已关闭：仅参考最近对话，不主动引用更早内容' }}</span>
-                      </label>
-                    </div>
-                    <div class="adv-row">
-                      <span class="adv-label">会话时长上限</span>
-                      <div class="inline-input">
-                        <input v-model.number="draft.advanced.maxDurationMin" class="ipt" type="number" min="0" max="240" style="width: 76px" /> 分钟
-                        <span class="muted">0 表示不限制；到达上限自动结束并进入评价</span>
+                    <p class="tab-sub">控制 AI 客户的对话节奏与本次对练的留痕方式。</p>
+                  </div>
+
+                  <div class="adv-top-grid">
+                    <div class="fig-fld">
+                      <label class="fig-label">AI 客户语速</label>
+                      <div class="speed-seg">
+                        <button
+                          v-for="s in speechRateOptions"
+                          :key="s.value"
+                          :class="{ active: draft.advanced.speechRate === s.value }"
+                          @click="draft.advanced.speechRate = s.value"
+                        >
+                          {{ s.label }}
+                        </button>
                       </div>
                     </div>
-                    <div class="adv-tip">保存后立即生效：追问策略与角色记忆会写入 AI 客户回复的提示词；会话时长上限用于对练页倒计时与自动挂断。</div>
+                    <div class="fig-fld">
+                      <label class="fig-label">单次会话时长上限</label>
+                      <div class="sel-wrap fig-select-wrap">
+                        <select v-model.number="draft.advanced.maxDurationMin" class="fig-select">
+                          <option v-for="m in durationOptions" :key="m" :value="m">{{ m }} 分钟</option>
+                          <option :value="0">不限制</option>
+                        </select>
+                        <ChevronDown :size="14" class="sel-arrow" />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="adv-switch-list">
+                    <div class="adv-switch-row">
+                      <div class="adv-switch-info">
+                        <div class="adv-switch-title">允许学员打断</div>
+                        <div class="adv-switch-desc">AI 客户说话时，学员可以随时插话，更接近真实通话</div>
+                      </div>
+                      <button
+                        class="fig-switch"
+                        :class="{ on: draft.advanced.allowInterrupt }"
+                        role="switch"
+                        :aria-checked="draft.advanced.allowInterrupt"
+                        @click="draft.advanced.allowInterrupt = !draft.advanced.allowInterrupt"
+                      >
+                        <span></span>
+                      </button>
+                    </div>
+                    <div class="adv-switch-row">
+                      <div class="adv-switch-info">
+                        <div class="adv-switch-title">挂断后自动评分</div>
+                        <div class="adv-switch-desc">由大模型从能力雷达的维度打分并生成点评</div>
+                      </div>
+                      <button
+                        class="fig-switch"
+                        :class="{ on: draft.advanced.autoEvaluate }"
+                        role="switch"
+                        :aria-checked="draft.advanced.autoEvaluate"
+                        @click="draft.advanced.autoEvaluate = !draft.advanced.autoEvaluate"
+                      >
+                        <span></span>
+                      </button>
+                    </div>
+                    <div class="adv-switch-row">
+                      <div class="adv-switch-info">
+                        <div class="adv-switch-title">保留会话录音与转写</div>
+                        <div class="adv-switch-desc">用于练习记录回看与合规审计</div>
+                      </div>
+                      <button
+                        class="fig-switch"
+                        :class="{ on: draft.advanced.keepRecording }"
+                        role="switch"
+                        :aria-checked="draft.advanced.keepRecording"
+                        @click="draft.advanced.keepRecording = !draft.advanced.keepRecording"
+                      >
+                        <span></span>
+                      </button>
+                    </div>
+                    <div class="adv-switch-row">
+                      <div class="adv-switch-info">
+                        <div class="adv-switch-title">客户主动追问</div>
+                        <div class="adv-switch-desc">学员长时间沉默时，AI 客户会追问一句，避免冷场</div>
+                      </div>
+                      <button
+                        class="fig-switch"
+                        :class="{ on: draft.advanced.autoFollowup }"
+                        role="switch"
+                        :aria-checked="draft.advanced.autoFollowup"
+                        @click="draft.advanced.autoFollowup = !draft.advanced.autoFollowup"
+                      >
+                        <span></span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="info-banner adv-info">
+                    <span class="info-i">i</span>
+                    <p>高级设置随剧本保存；任务的「会话节点提示 / 学员话术提示」开关在会话任务里单独控制。</p>
                   </div>
                 </section>
               </div>
@@ -821,7 +948,7 @@ defineExpose({ updateMeta })
 
               <template v-if="pvRole">
                 <div class="pv-role" @click="pvMenuOpen = !pvMenuOpen">
-                  <UserAvatar :avatarKey="pvRole.avatar" :size="42" />
+                  <UserAvatar :avatar-key="pvRole.avatar" :name="pvRole.name" :size="42" />
                   <div class="pv-role-info">
                     <div class="pv-role-name">{{ pvRole.name }} <span class="pv-switch">⇄</span></div>
                     <div class="pv-role-sub">{{ pvRole.gender }} · {{ pvRole.group }}</div>
@@ -835,7 +962,7 @@ defineExpose({ updateMeta })
                         :class="{ active: r.id === pvRoleId }"
                         @click="pickRole(r.id)"
                       >
-                        <UserAvatar :avatarKey="r.avatar" :size="26" />
+                        <UserAvatar :avatar-key="r.avatar" :name="r.name" :size="26" />
                         <span>{{ r.name }}</span>
                       </button>
                     </div>
@@ -844,7 +971,7 @@ defineExpose({ updateMeta })
 
                 <div ref="chatEl" class="pv-chat">
                   <div v-if="pvInitializing" class="pv-msg ai">
-                    <UserAvatar :avatarKey="pvRole.avatar" :size="32" />
+                    <UserAvatar :avatar-key="pvRole.avatar" :name="pvRole.name" :size="32" />
                     <div class="pv-bubble-wrap">
                       <div class="pv-name">{{ pvRole.name }}</div>
                       <div class="pv-bubble typing"><span class="typing-dots"><i></i><i></i><i></i></span></div>
@@ -852,7 +979,7 @@ defineExpose({ updateMeta })
                   </div>
                   <div v-for="(m, i) in pvMessages" :key="i" class="pv-msg" :class="m.role === 'user' ? 'me' : 'ai'">
                     <template v-if="m.role === 'assistant'">
-                      <UserAvatar :avatarKey="pvRole.avatar" :size="32" />
+                      <UserAvatar :avatar-key="pvRole.avatar" :name="pvRole.name" :size="32" />
                       <div class="pv-bubble-wrap">
                         <div class="pv-name">{{ pvRole.name }}</div>
                         <div class="pv-bubble">{{ m.content }}</div>
@@ -865,7 +992,7 @@ defineExpose({ updateMeta })
                     </template>
                   </div>
                   <div v-if="pvSending" class="pv-msg ai">
-                    <UserAvatar :avatarKey="pvRole.avatar" :size="32" />
+                    <UserAvatar :avatar-key="pvRole.avatar" :name="pvRole.name" :size="32" />
                     <div class="pv-bubble-wrap">
                       <div class="pv-name">{{ pvRole.name }}</div>
                       <div class="pv-bubble typing"><span class="typing-dots"><i></i><i></i><i></i></span></div>
@@ -908,25 +1035,60 @@ defineExpose({ updateMeta })
     </transition>
   </teleport>
 
-  <!-- 角色库 -->
-  <Modal v-model="roleLibOpen" title="角色库" width="560px" :padding="'6px 24px 20px'">
-    <div class="lib-list">
-      <div v-for="r in allRoles" :key="r.id" class="lib-item">
-        <UserAvatar :avatarKey="r.avatar" :size="42" />
+  <!-- 角色库（M11） -->
+  <Modal v-model="roleLibOpen" title="角色库" width="700px" :padding="'4px 26px 20px'">
+    <div class="lib-sub">跨剧本复用的 AI 客户角色卡 · 选择一个引用到当前剧本</div>
+    <div class="lib-grid">
+      <div
+        v-for="(r, idx) in allRoles"
+        :key="r.id"
+        class="lib-card"
+        :class="{ on: draft?.roleIds.includes(r.id) }"
+        @click="toggleBindRole(r)"
+      >
+        <div class="lib-avatar" :class="['tone-' + (idx % 4)]">{{ (r.name || '客').slice(0, 1) }}</div>
         <div class="lib-info">
-          <div class="lib-name">{{ r.name }} <small>{{ r.gender }} · {{ r.group }}</small></div>
-          <div class="lib-desc">{{ r.desc || '暂无描述' }}</div>
+          <div class="lib-name-row">
+            <span class="lib-name">{{ r.name }}</span>
+            <span v-if="draft?.roleIds.includes(r.id)" class="lib-selected">已选</span>
+          </div>
+          <div class="lib-meta">{{ roleMeta(r) }}</div>
+          <div class="lib-tags">
+            <span v-for="t in (r.tags || []).slice(0, 2)" :key="t">{{ t }}</span>
+          </div>
         </div>
-        <button
-          class="lib-btn"
-          :class="{ on: draft?.roleIds.includes(r.id) }"
-          @click="toggleBindRole(r)"
-        >
-          {{ draft?.roleIds.includes(r.id) ? '已选' : '选择' }}
-        </button>
       </div>
-      <div v-if="!allRoles.length" class="empty">角色库为空，请先新建角色</div>
+      <div v-if="!allRoles.length" class="empty" style="grid-column: 1 / -1">角色库为空，请先新建角色</div>
     </div>
+    <div class="lib-foot-hint">
+      <span>没有合适的角色？可以先新建，再引用到剧本里。</span>
+      <button class="lib-add" @click="roleLibOpen = false; newRoleOpen = true">＋ 新建角色</button>
+    </div>
+    <template #footer>
+      <button class="pill-btn white" @click="roleLibOpen = false">关闭</button>
+      <button class="pill-btn" @click="roleLibOpen = false">引用所选角色</button>
+    </template>
+  </Modal>
+
+  <!-- 选择知识库文档 -->
+  <Modal v-model="docPickerOpen" title="选择知识库文档" width="560px">
+    <div class="doc-pick-list">
+      <button
+        v-for="d in knowledgeDocs"
+        :key="d.id"
+        class="doc-pick-item"
+        :class="{ on: draft?.knowledgeFile?.docId === d.id || draft?.knowledgeFile?.name === d.filename }"
+        @click="pickKnowledgeDoc(d)"
+      >
+        <span class="doc-pick-name">{{ d.filename }}</span>
+        <span class="doc-pick-meta">{{ d.status }} · {{ d.chars }} 字</span>
+      </button>
+      <div v-if="!knowledgeDocs.length" class="doc-pick-empty">知识库暂无文档，可上传一份新的资料文档</div>
+    </div>
+    <template #footer>
+      <button class="pill-btn white" @click="triggerUpload">上传新文档</button>
+      <button class="pill-btn" @click="docPickerOpen = false">关闭</button>
+    </template>
   </Modal>
 
   <!-- 新建角色 -->
@@ -943,21 +1105,21 @@ defineExpose({ updateMeta })
   padding: 12px;
 }
 .frame-set-wrap { position: relative; }
-.icon-btn.on { background: #e9f1ff; color: var(--blue); }
-.frame-set-pop { position: absolute; right: 0; top: 34px; width: 260px; background: #fff; border-radius: 12px; padding: 12px; box-shadow: 0 16px 40px rgba(40, 62, 130, 0.18); border: 1px solid #eef2fa; z-index: 40; display: flex; flex-direction: column; gap: 9px; }
-.fsp-title { font-size: 12.5px; font-weight: 700; color: #2b3b53; }
-.fsp-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: #5b6b83; }
+.icon-btn.on { background: #E9EFFF; color: var(--blue); }
+.frame-set-pop { position: absolute; right: 0; top: 34px; width: 260px; background: #fff; border-radius: 12px; padding: 12px; box-shadow: 0 16px 40px rgba(40, 62, 130, 0.18); border: 1px solid #FAF8F3; z-index: 40; display: flex; flex-direction: column; gap: 9px; }
+.fsp-title { font-size: 12.5px; font-weight: 700; color: #2B2F36; }
+.fsp-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: #77736A; }
 .fsp-sel { width: 140px; height: 30px; font-size: 12px; }
-.fsp-check { display: flex; align-items: flex-start; gap: 6px; font-size: 12px; color: #4a5a72; line-height: 1.5; }
-.fsp-tip { font-size: 11px; color: #98a4b8; line-height: 1.6; }
-.fsp-foot { display: flex; justify-content: flex-end; border-top: 1px dashed #edf1f8; padding-top: 7px; }
-.node-set-panel { margin: 0 0 10px; background: #f7faff; border: 1px solid #e9effc; border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
-.nsp-check { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #4a5a72; }
-.nsp-row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #5b6b83; }
-.nsp-row em { font-style: normal; font-size: 11px; color: #98a4b8; }
+.fsp-check { display: flex; align-items: flex-start; gap: 6px; font-size: 12px; color: #2B2F36; line-height: 1.5; }
+.fsp-tip { font-size: 11px; color: #9B978D; line-height: 1.6; }
+.fsp-foot { display: flex; justify-content: flex-end; border-top: 1px dashed #FAF8F3; padding-top: 7px; }
+.node-set-panel { margin: 0 0 10px; background: #FAF8F3; border: 1px solid #E9EFFF; border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.nsp-check { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #2B2F36; }
+.nsp-row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #77736A; }
+.nsp-row em { font-style: normal; font-size: 11px; color: #9B978D; }
 .nsp-ipt { width: 64px; height: 30px; font-size: 12px; }
 .nsp-ipt.wide { flex: 1; width: auto; }
-.nsp-tip { font-size: 11px; color: #98a4b8; line-height: 1.6; }
+.nsp-tip { font-size: 11px; color: #9B978D; line-height: 1.6; }
 .ed-preview.full { position: fixed; inset: 18px; width: auto !important; max-width: none !important; z-index: 950; border-radius: 16px; box-shadow: 0 30px 90px rgba(24, 40, 92, 0.32); }
 .ed-preview.full .pv-chat { max-height: none; flex: 1; }
 .editor {
@@ -978,11 +1140,11 @@ defineExpose({ updateMeta })
   justify-content: space-between;
   padding: 0 22px 0 26px;
 }
-.ed-title { display: flex; align-items: center; gap: 8px; font-size: 17px; font-weight: 700; color: #1f2b3d; }
-.ed-pencil { color: #a3aec0; display: inline-flex; padding: 4px; border-radius: 6px; }
-.ed-pencil:hover { color: var(--blue); background: #f2f6ff; }
-.ed-close { color: #93a0b4; width: 32px; height: 32px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; }
-.ed-close:hover { background: #f3f6fb; color: var(--ink); }
+.ed-title { display: flex; align-items: center; gap: 8px; font-size: 17px; font-weight: 700; color: #0F42BC; }
+.ed-pencil { color: #9B978D; display: inline-flex; padding: 4px; border-radius: 6px; }
+.ed-pencil:hover { color: var(--blue); background: #FAF8F3; }
+.ed-close { color: #9B978D; width: 32px; height: 32px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; }
+.ed-close:hover { background: #FAF8F3; color: var(--ink); }
 
 .ed-body { flex: 1; min-height: 0; display: flex; }
 .ed-anchors {
@@ -998,13 +1160,13 @@ defineExpose({ updateMeta })
   text-align: left;
   height: 38px;
   font-size: 14px;
-  color: #5f6e86;
+  color: #77736A;
   padding-left: 14px;
   border-radius: 6px;
   transition: color 0.15s;
 }
 .anchor:hover { color: var(--blue); }
-.anchor.active { color: #1d2a3d; font-weight: 700; }
+.anchor.active { color: #0F42BC; font-weight: 700; }
 .anchor.active::before {
   content: "";
   position: absolute;
@@ -1018,10 +1180,10 @@ defineExpose({ updateMeta })
 .ed-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .ed-scroll { flex: 1; overflow-y: auto; padding: 6px 36px 8px 6px; }
 .sec { margin-bottom: 26px; }
-.sec-head { display: flex; align-items: center; gap: 6px; margin-bottom: 14px; color: #3d4c63; }
+.sec-head { display: flex; align-items: center; gap: 6px; margin-bottom: 14px; color: #2B2F36; }
 .sec-head.between { justify-content: space-between; }
 .sec-head-left { display: flex; align-items: center; gap: 6px; }
-.sec-head h3 { font-size: 17px; font-weight: 700; color: #1e2a3b; letter-spacing: 0.2px; display: inline-flex; align-items: center; gap: 6px; }
+.sec-head h3 { font-size: 17px; font-weight: 700; color: #0F42BC; letter-spacing: 0.2px; display: inline-flex; align-items: center; gap: 6px; }
 .head-links { display: flex; align-items: center; gap: 16px; }
 .fld { margin-bottom: 14px; }
 .scene-label-row { display: flex; align-items: center; justify-content: space-between; margin: 2px 0 8px; }
@@ -1031,9 +1193,9 @@ defineExpose({ updateMeta })
 
 .scene-box {
   position: relative;
-  border: 1px solid #e7ecf5;
+  border: 1px solid #EFEADF;
   border-radius: 12px;
-  background: #fbfcff;
+  background: #FAF8F3;
   padding: 10px 14px 8px;
 }
 .scene-file-row { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; position: relative; }
@@ -1044,27 +1206,27 @@ defineExpose({ updateMeta })
   height: 30px;
   padding: 0 10px;
   border-radius: 8px;
-  background: #eef3ff;
+  background: #E9EFFF;
   color: var(--blue);
   font-size: 12.5px;
   max-width: 300px;
 }
-.file-chip:hover { background: #e3edff; }
+.file-chip:hover { background: #E9EFFF; }
 .file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.file-status { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: #9aa6b9; }
+.file-status { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: #9B978D; }
 .file-status.fail { color: var(--red); }
-.file-tag-count { font-size: 11.5px; color: #8b99ad; white-space: nowrap; }
+.file-tag-count { font-size: 11.5px; color: #77736A; white-space: nowrap; }
 .tag-wrap { margin-left: auto; position: relative; flex: none; }
 .tag-btn {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   font-size: 12px;
-  color: #7b8aa0;
+  color: #77736A;
   padding: 4px 8px;
   border-radius: 6px;
 }
-.tag-btn:hover, .tag-btn.active { background: #eef3ff; color: var(--blue); }
+.tag-btn:hover, .tag-btn.active { background: #E9EFFF; color: var(--blue); }
 .tag-badge {
   font-style: normal;
   min-width: 15px;
@@ -1084,7 +1246,7 @@ defineExpose({ updateMeta })
   width: 316px;
   background: #fff;
   border-radius: 12px;
-  border: 1px solid #eef2fa;
+  border: 1px solid #FAF8F3;
   box-shadow: 0 18px 46px rgba(40, 62, 130, 0.18);
   padding: 12px 14px;
   z-index: 30;
@@ -1092,18 +1254,18 @@ defineExpose({ updateMeta })
 .tp-head { display: flex; align-items: center; justify-content: space-between; }
 .tp-close {
   width: 22px; height: 22px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center;
-  color: #98a5b8;
+  color: #9B978D;
 }
-.tp-close:hover { background: #f3f6fb; color: #31425b; }
-.tp-title { font-size: 12.5px; font-weight: 700; color: #31425b; }
-.tp-foot { margin-top: 9px; font-size: 11px; color: #a3aec0; }
+.tp-close:hover { background: #FAF8F3; color: #2B2F36; }
+.tp-title { font-size: 12.5px; font-weight: 700; color: #2B2F36; }
+.tp-foot { margin-top: 9px; font-size: 11px; color: #9B978D; }
 .pop-enter-active, .pop-leave-active { transition: opacity 0.14s ease, transform 0.14s ease; transform-origin: top right; }
 .pop-enter-from, .pop-leave-to { opacity: 0; transform: translateY(-4px) scale(0.97); }
-.tp-sub { font-size: 12px; color: #7c8aa0; margin: 6px 0 6px; }
+.tp-sub { font-size: 12px; color: #77736A; margin: 6px 0 6px; }
 .tp-chips { display: flex; flex-wrap: wrap; gap: 7px; }
-.tp-chip { padding: 3px 9px; border-radius: 5px; background: #f3f5fb; color: #5d6d86; font-size: 12px; }
-.tp-chip:hover { background: #e8f0ff; color: var(--blue); }
-.tp-chip.active { background: #e2edff; color: var(--blue); font-weight: 600; }
+.tp-chip { padding: 3px 9px; border-radius: 5px; background: #FAF8F3; color: #77736A; font-size: 12px; }
+.tp-chip:hover { background: #E9EFFF; color: var(--blue); }
+.tp-chip.active { background: #E9EFFF; color: var(--blue); font-weight: 600; }
 .scene-text {
   width: 100%;
   border: none;
@@ -1112,11 +1274,11 @@ defineExpose({ updateMeta })
   background: transparent;
   font-size: 13.5px;
   line-height: 1.95;
-  color: #2c3c54;
+  color: #2B2F36;
   padding: 4px 2px 0;
   font-family: inherit;
 }
-.scene-text::placeholder { color: #b3bdcc; }
+.scene-text::placeholder { color: #9B978D; }
 .scene-foot { display: flex; justify-content: flex-end; gap: 4px; }
 
 /* 角色 */
@@ -1129,96 +1291,96 @@ defineExpose({ updateMeta })
   width: 186px;
   padding: 12px 14px;
   border-radius: 12px;
-  background: #f8fafd;
-  border: 1px solid #eef2f8;
+  background: #FAF8F3;
+  border: 1px solid #FAF8F3;
 }
-.role-card:hover { border-color: #dbe7fb; background: #fff; }
+.role-card:hover { border-color: #E9EFFF; background: #fff; }
 .rc-info { min-width: 0; }
-.rc-name { font-size: 14px; font-weight: 600; color: #26364c; }
-.rc-sub { font-size: 12px; color: #8c99ad; margin-top: 2px; }
+.rc-name { font-size: 14px; font-weight: 600; color: #0F42BC; }
+.rc-sub { font-size: 12px; color: #77736A; margin-top: 2px; }
 .rc-remove {
   position: absolute; right: 6px; top: 6px; width: 18px; height: 18px; border-radius: 50%;
-  display: none; align-items: center; justify-content: center; color: #98a5b8; background: #eef2f8;
+  display: none; align-items: center; justify-content: center; color: #9B978D; background: #FAF8F3;
 }
 .role-card:hover .rc-remove { display: inline-flex; }
 .role-card:hover .rc-name { padding-right: 10px; }
-.rc-remove:hover { color: var(--red); background: #ffecec; }
-.role-empty { display: flex; align-items: center; gap: 6px; font-size: 13px; padding: 14px 16px; background: #f8fafd; border-radius: 12px; border: 1px dashed #dde5f1; }
+.rc-remove:hover { color: var(--red); background: #FDECEA; }
+.role-empty { display: flex; align-items: center; gap: 6px; font-size: 13px; padding: 14px 16px; background: #FAF8F3; border-radius: 12px; border: 1px dashed #EFEADF; }
 .role-empty .link { font-size: 13px; }
 
 /* 框架 */
 .frame-tools { display: flex; align-items: center; gap: 6px; }
 .file-pill {
   display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 8px; border-radius: 6px;
-  font-size: 12.5px; color: #55709e;
+  font-size: 12.5px; color: #77736A;
 }
-.file-pill:hover { background: #f2f7ff; color: var(--blue); }
+.file-pill:hover { background: #FAF8F3; color: var(--blue); }
 .ai-regen { font-weight: 600; margin-left: 6px; gap: 4px; }
 .ai-regen[disabled] { opacity: 0.6; cursor: default; }
-.block-label { font-size: 13.5px; font-weight: 600; color: #2e3f56; margin: 4px 0 8px; }
+.block-label { font-size: 13.5px; font-weight: 600; color: #2B2F36; margin: 4px 0 8px; }
 .theme-box {
-  width: 100%; border: 1px solid #eef1f7; border-radius: 10px; background: #f8f9fc; padding: 12px 14px;
-  font-size: 13px; line-height: 1.8; color: #46556c; resize: none; outline: none; margin-bottom: 12px; font-family: inherit;
+  width: 100%; border: 1px solid #FAF8F3; border-radius: 10px; background: #FAF8F3; padding: 12px 14px;
+  font-size: 13px; line-height: 1.8; color: #2B2F36; resize: none; outline: none; margin-bottom: 12px; font-family: inherit;
 }
 .theme-box:focus { background: #fff; border-color: var(--blue-line); }
-.gen-loading { display: flex; align-items: center; gap: 8px; color: #6b7c95; font-size: 13px; padding: 18px 4px; }
+.gen-loading { display: flex; align-items: center; gap: 8px; color: #77736A; font-size: 13px; padding: 18px 4px; }
 .node-card {
-  background: #f8f9fc; border-radius: 12px; padding: 14px 16px 12px; margin-bottom: 12px;
+  background: #FAF8F3; border-radius: 12px; padding: 14px 16px 12px; margin-bottom: 12px;
   border: 1px solid transparent; transition: border-color 0.15s, background 0.15s;
 }
-.node-card:hover { background: #f6f8fd; border-color: #e4ecfa; }
+.node-card:hover { background: #FAF8F3; border-color: #E9EFFF; }
 .node-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .node-title-wrap { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
-.node-seq { font-size: 14.5px; font-weight: 700; color: #24344b; }
+.node-seq { font-size: 14.5px; font-weight: 700; color: #0F42BC; }
 .node-title-input {
   flex: 1; border: 1px solid transparent; background: transparent; outline: none; border-radius: 6px;
-  font-size: 14.5px; font-weight: 700; color: #24344b; height: 28px; padding: 0 6px; margin-left: -6px;
+  font-size: 14.5px; font-weight: 700; color: #0F42BC; height: 28px; padding: 0 6px; margin-left: -6px;
   min-width: 0;
 }
-.node-title-input:hover { background: #eef2f9; }
+.node-title-input:hover { background: #FAF8F3; }
 .node-title-input:focus { background: #fff; border-color: var(--blue-line); }
 .node-acts { display: flex; align-items: center; gap: 2px; }
 .icon-btn.sm { width: 24px; height: 24px; border-radius: 6px; }
 .node-row { display: flex; align-items: flex-start; gap: 6px; margin-top: 4px; }
-.node-label { flex: none; font-size: 13px; font-weight: 600; color: #2b3c53; line-height: 1.8; padding-top: 0; }
+.node-label { flex: none; font-size: 13px; font-weight: 600; color: #2B2F36; line-height: 1.8; padding-top: 0; }
 .node-input {
   flex: 1; border: 1px solid transparent; background: transparent; outline: none; resize: none;
-  font-size: 13px; line-height: 1.8; color: #46556c; border-radius: 6px; padding: 1px 6px; font-family: inherit;
+  font-size: 13px; line-height: 1.8; color: #2B2F36; border-radius: 6px; padding: 1px 6px; font-family: inherit;
   min-height: 28px;
 }
-.node-input:hover { background: #eef2f9; }
+.node-input:hover { background: #FAF8F3; }
 .node-input:focus { background: #fff; border-color: var(--blue-line); }
 .add-node {
-  width: 100%; height: 38px; border-radius: 10px; border: 1px dashed #cfdaf0; color: #5b78c9;
-  display: flex; align-items: center; justify-content: center; gap: 5px; font-size: 13px; background: #fbfcff;
+  width: 100%; height: 38px; border-radius: 10px; border: 1px dashed #C7D8FB; color: #1657E9;
+  display: flex; align-items: center; justify-content: center; gap: 5px; font-size: 13px; background: #FAF8F3;
 }
-.add-node:hover { border-color: var(--blue); color: var(--blue); background: #f5f9ff; }
+.add-node:hover { border-color: var(--blue); color: var(--blue); background: #FAF8F3; }
 
 /* 能力雷达 */
 .rubric-tpl { display: flex; margin-bottom: 12px; }
 .rubric-card {
-  position: relative; border: 1px solid #edf1f8; border-radius: 12px; background: #fafbfe;
+  position: relative; border: 1px solid #FAF8F3; border-radius: 12px; background: #FAF8F3;
   display: flex; flex-direction: column; align-items: center; padding: 16px 12px 12px; margin-bottom: 16px;
 }
 .rubric-edit { position: absolute; right: 14px; top: 12px; gap: 4px; font-weight: 600; }
-.rubric-name-hint { font-size: 11.5px; color: #98a4b8; margin-top: 4px; }
+.rubric-name-hint { font-size: 11.5px; color: #9B978D; margin-top: 4px; }
 .overall-label { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
-.overall-box { border: 1px solid #e8edf5; border-radius: 10px; padding: 8px 12px 4px; background: #fff; }
-.overall-box:focus-within { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(47, 107, 255, 0.08); }
-.overall-input { width: 100%; border: none; outline: none; resize: none; font-size: 13px; line-height: 1.75; color: #3d4d64; font-family: inherit; }
+.overall-box { border: 1px solid #EFEADF; border-radius: 10px; padding: 8px 12px 4px; background: #fff; }
+.overall-box:focus-within { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(22, 87, 233, 0.08); }
+.overall-input { width: 100%; border: none; outline: none; resize: none; font-size: 13px; line-height: 1.75; color: #2B2F36; font-family: inherit; }
 
 /* 高级设置 */
-.adv-head { display: flex; align-items: center; gap: 6px; color: #3d4c63; }
-.adv-head h3 { font-size: 16px; font-weight: 700; color: #2a394e; }
-.adv-panel { margin-top: 12px; border: 1px solid #eef2f8; border-radius: 12px; padding: 14px 16px; background: #fafbfe; display: flex; flex-direction: column; gap: 12px; }
-.adv-row { display: flex; align-items: center; gap: 14px; font-size: 12.5px; color: #5b6a82; flex-wrap: wrap; }
-.adv-label { width: 80px; color: #34455d; font-weight: 600; }
+.adv-head { display: flex; align-items: center; gap: 6px; color: #2B2F36; }
+.adv-head h3 { font-size: 16px; font-weight: 700; color: #2B2F36; }
+.adv-panel { margin-top: 12px; border: 1px solid #FAF8F3; border-radius: 12px; padding: 14px 16px; background: #FAF8F3; display: flex; flex-direction: column; gap: 12px; }
+.adv-row { display: flex; align-items: center; gap: 14px; font-size: 12.5px; color: #77736A; flex-wrap: wrap; }
+.adv-label { width: 80px; color: #2B2F36; font-weight: 600; }
 .radio-pill { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
 .inline-input { display: inline-flex; align-items: center; gap: 6px; }
-.adv-tip { font-size: 11.5px; color: #9ca8ba; }
-.switch-pill { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: #5b6a82; cursor: pointer; }
+.adv-tip { font-size: 11.5px; color: #9B978D; }
+.switch-pill { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: #77736A; cursor: pointer; }
 .switch-pill input { width: 15px; height: 15px; accent-color: var(--blue); }
-.muted { color: #8d9aaf; font-size: 12.5px; }
+.muted { color: #77736A; font-size: 12.5px; }
 
 .ed-foot {
   flex: none; height: 62px; display: flex; align-items: center; justify-content: center; gap: 14px;
@@ -1229,62 +1391,413 @@ defineExpose({ updateMeta })
 /* 预览调试 */
 .ed-preview {
   width: 356px; flex: none; margin: 8px 14px 14px 0; border-radius: 14px;
-  background: linear-gradient(180deg, #f6f9ff 0%, #f2f5ff 100%);
-  border: 1px solid #edf2fb;
+  background: linear-gradient(180deg, #FAF8F3 0%, #FAF8F3 100%);
+  border: 1px solid #FAF8F3;
   display: flex; flex-direction: column; overflow: hidden; position: relative;
 }
 .pv-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 14px 8px 16px; flex: none; }
-.pv-title { font-size: 15px; font-weight: 700; color: #27364c; }
+.pv-title { font-size: 15px; font-weight: 700; color: #0F42BC; }
 .pv-tools { display: flex; gap: 2px; }
 .pv-role { position: relative; display: flex; align-items: center; gap: 10px; padding: 2px 16px 12px; cursor: pointer; flex: none; }
 .pv-role-info { min-width: 0; }
-.pv-role-name { font-size: 14px; font-weight: 600; color: #26364c; display: flex; align-items: center; gap: 4px; }
-.pv-switch { color: #93a3bd; font-size: 13px; }
-.pv-role-sub { font-size: 11.5px; color: #8b98ac; margin-top: 1px; }
+.pv-role-name { font-size: 14px; font-weight: 600; color: #0F42BC; display: flex; align-items: center; gap: 4px; }
+.pv-switch { color: #9B978D; font-size: 13px; }
+.pv-role-sub { font-size: 11.5px; color: #77736A; margin-top: 1px; }
 .pv-menu {
   position: absolute; left: 14px; top: 48px; min-width: 150px; background: #fff; border-radius: 10px;
   box-shadow: 0 12px 34px rgba(40, 62, 130, 0.2); padding: 6px; z-index: 20;
 }
-.pv-menu-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border-radius: 7px; font-size: 13px; color: #3d4d64; }
-.pv-menu-item:hover { background: #f3f7ff; }
-.pv-menu-item.active { color: var(--blue); font-weight: 600; background: #eef4ff; }
+.pv-menu-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border-radius: 7px; font-size: 13px; color: #2B2F36; }
+.pv-menu-item:hover { background: #FAF8F3; }
+.pv-menu-item.active { color: var(--blue); font-weight: 600; background: #E9EFFF; }
 .pv-chat { flex: 1; overflow-y: auto; padding: 6px 14px 8px 16px; display: flex; flex-direction: column; gap: 12px; }
 .pv-msg { display: flex; align-items: flex-start; gap: 8px; }
 .pv-msg.me { justify-content: flex-end; }
 .pv-bubble-wrap { max-width: 82%; min-width: 0; }
-.pv-name { font-size: 11.5px; color: #8b98ac; margin-bottom: 3px; }
+.pv-name { font-size: 11.5px; color: #77736A; margin-bottom: 3px; }
 .pv-msg.me .pv-name { text-align: right; }
 .pv-bubble {
-  background: #fff; border-radius: 10px; padding: 9px 12px; font-size: 13px; line-height: 1.7; color: #34455d;
-  box-shadow: 0 2px 8px rgba(70, 96, 160, 0.06); border: 1px solid #f0f3fa; word-break: break-word;
+  background: #fff; border-radius: 10px; padding: 9px 12px; font-size: 13px; line-height: 1.7; color: #2B2F36;
+  box-shadow: 0 2px 8px rgba(70, 96, 160, 0.06); border: 1px solid #FAF8F3; word-break: break-word;
 }
 .pv-bubble.typing { width: 52px; padding: 10px 12px; }
-.pv-bubble.me-bubble { background: #e8f0ff; border-color: #dbe8ff; color: #2b4b86; box-shadow: none; }
-.pv-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 20px 30px; color: #94a1b5; font-size: 13px; text-align: center; line-height: 1.8; }
-.pv-empty-ico { width: 52px; height: 52px; border-radius: 50%; background: #eaf1ff; color: #6f95e8; display: flex; align-items: center; justify-content: center; }
+.pv-bubble.me-bubble { background: #E9EFFF; border-color: #E9EFFF; color: #0F42BC; box-shadow: none; }
+.pv-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 20px 30px; color: #9B978D; font-size: 13px; text-align: center; line-height: 1.8; }
+.pv-empty-ico { width: 52px; height: 52px; border-radius: 50%; background: #E9EFFF; color: #1657E9; display: flex; align-items: center; justify-content: center; }
 .pv-input-box {
   margin: 8px 12px 12px; flex: none; background: #fff; border-radius: 12px; padding: 8px 10px 8px;
-  border: 1px solid #edf1f9; box-shadow: 0 4px 14px rgba(70, 96, 160, 0.06);
+  border: 1px solid #FAF8F3; box-shadow: 0 4px 14px rgba(70, 96, 160, 0.06);
 }
 .pv-input-box:focus-within { border-color: var(--blue-line); }
 .pv-input-tools { display: flex; gap: 2px; }
-.pv-textarea { width: 100%; border: none; outline: none; resize: none; font-size: 12.5px; line-height: 1.7; color: #33445c; font-family: inherit; padding: 2px 4px; background: transparent; }
-.pv-textarea::placeholder { color: #b5bfce; font-size: 12px; }
+.pv-textarea { width: 100%; border: none; outline: none; resize: none; font-size: 12.5px; line-height: 1.7; color: #2B2F36; font-family: inherit; padding: 2px 4px; background: transparent; }
+.pv-textarea::placeholder { color: #9B978D; font-size: 12px; }
 .pv-send-row { display: flex; justify-content: flex-end; }
 .pv-send {
   width: 32px; height: 32px; border-radius: 50%; background: var(--pill-grad); color: #fff;
-  display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 12px rgba(47, 107, 255, 0.3);
+  display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 12px rgba(22, 87, 233, 0.3);
   transition: all 0.15s;
 }
 .pv-send[disabled] { opacity: 0.35; box-shadow: none; cursor: not-allowed; }
 
-/* 角色库 */
-.lib-list { display: flex; flex-direction: column; gap: 10px; max-height: 420px; overflow-y: auto; }
-.lib-item { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; background: #f8fafd; border: 1px solid #eef2f8; }
+/* 角色库（M11） */
+.lib-sub { font-size: 12px; color: #77736a; margin: -2px 0 16px; }
+.lib-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.lib-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 16px 16px 14px;
+  border: 1px solid #e1dbcb;
+  border-radius: 14px;
+  background: #fffdf9;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.lib-card:hover { border-color: #b9c9f0; }
+.lib-card.on { border: 1.5px solid #1657e9; box-shadow: 0 0 0 2px rgba(22, 87, 233, 0.08); }
+.lib-avatar {
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-serif);
+  font-size: 23px;
+  font-weight: 700;
+  flex: none;
+}
+.lib-avatar.tone-0 { background: radial-gradient(circle at 30% 25%, #ffe6da, #fbd5c4); color: #de5327; }
+.lib-avatar.tone-1 { background: radial-gradient(circle at 30% 25%, #e4ecff, #cfdcff); color: #1657e9; }
+.lib-avatar.tone-2 { background: radial-gradient(circle at 30% 25%, #dff4ee, #c9ebdf); color: #0e8a76; }
+.lib-avatar.tone-3 { background: radial-gradient(circle at 30% 25%, #fbf0d9, #f5e2b8); color: #b97413; }
 .lib-info { flex: 1; min-width: 0; }
-.lib-name { font-size: 13.5px; font-weight: 600; color: #26364c; }
-.lib-name small { font-weight: 400; color: #8b98ac; font-size: 11.5px; margin-left: 6px; }
-.lib-desc { font-size: 12px; color: #7c8aa0; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lib-btn { height: 28px; min-width: 62px; border-radius: 999px; font-size: 12.5px; background: #e9f1ff; color: var(--blue); font-weight: 600; }
-.lib-btn.on { background: #f1f4f9; color: #7e8ba0; }
+.lib-name-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.lib-name { font-size: 15px; font-weight: 700; color: #16181c; }
+.lib-selected { padding: 2px 9px; border-radius: 11px; background: #1657e9; color: #fff; font-size: 10.5px; font-weight: 700; }
+.lib-meta { margin-top: 4px; font-size: 11.5px; color: #77736a; }
+.lib-tags { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 5px; }
+.lib-tags span { padding: 2px 9px; border-radius: 11px; border: 1px solid #e5e0d2; color: #77736a; font-size: 10.5px; }
+.lib-foot-hint {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid #eae5d9;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+.lib-foot-hint span { font-size: 11.5px; color: #9b978d; }
+.lib-add { height: 34px; padding: 0 14px; border-radius: 9px; background: #eae5d9; color: #2b2f36; font-size: 12.5px; font-weight: 700; }
+.lib-add:hover { background: #e0d9c9; }
+
+/* ===== Figma A4-A8 剧本配置页布局 ===== */
+.ed-overlay {
+  position: fixed;
+  inset: 62px 0 0 236px;
+  background: #f4f1ea;
+  backdrop-filter: none;
+  padding: 0;
+  z-index: 35;
+  overflow: auto;
+}
+.editor {
+  width: 100%;
+  height: auto;
+  min-height: 100%;
+  background: #f4f1ea;
+  border-radius: 0;
+  box-shadow: none;
+  display: flex;
+  flex-direction: column;
+  overflow: visible;
+}
+.se-pagehead { padding: 22px 32px 0; }
+.se-back { font-size: 12px; color: #77736a; padding: 2px 0; background: transparent; }
+.se-back:hover { color: #16181c; }
+.se-titlebar { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-top: 12px; }
+.se-title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.se-title-row h1 { font-size: 24px; font-weight: 700; color: #16181c; line-height: 1.3; }
+.se-sub { margin-top: 8px; font-size: 12.5px; color: #77736a; }
+.se-actions { display: flex; align-items: center; gap: 10px; flex: none; }
+.ed-body {
+  display: grid;
+  grid-template-columns: 204px minmax(0, 1fr) 330px;
+  gap: 16px;
+  align-items: start;
+  flex: none;
+  min-height: 0;
+  padding: 20px 32px 32px;
+}
+.ed-anchors {
+  width: auto;
+  padding: 14px 10px 12px;
+  background: #fffdf9;
+  border: 1px solid #e1dbcb;
+  border-radius: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  position: sticky;
+  top: 78px;
+}
+.anchor-title { font-size: 12px; color: #9b978d; padding: 4px 12px 10px; }
+.anchor {
+  text-align: left;
+  height: 36px;
+  font-size: 13px;
+  color: #77736a;
+  padding: 0 12px;
+  border-radius: 9px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  transition: all 0.15s;
+}
+.anchor::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: #c9c2b3; flex: none; }
+.anchor:hover { background: #f9f7f2; color: #1657e9; }
+.anchor.active { background: #e9efff; color: #1657e9; font-weight: 700; }
+.anchor.active::before { background: #1657e9; }
+.anchor-note { margin-top: 12px; padding: 10px 12px 2px; border-top: 1px solid #eae5d9; font-size: 10.5px; color: #9b978d; line-height: 1.6; }
+.ed-main { flex: none; min-width: 0; display: block; }
+.ed-scroll {
+  flex: none;
+  overflow: visible;
+  padding: 22px 22px 18px;
+  background: #fffdf9;
+  border: 1px solid #e1dbcb;
+  border-radius: 16px;
+}
+.sec { margin-bottom: 0; }
+.sec-head { margin-bottom: 16px; color: #16181c; }
+.sec-head h3 { font-size: 15px; font-weight: 700; color: #16181c; }
+.ed-foot { display: none; }
+.sec-head svg { color: #9b978d; }
+.ed-preview {
+  width: auto !important;
+  position: static !important;
+  height: auto;
+  max-height: none;
+  background: #fffdf9;
+  border: 1px solid #e1dbcb;
+  border-radius: 16px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  position: sticky !important;
+  top: 78px;
+}
+.pv-head { padding: 16px 16px 10px; }
+.pv-title { font-size: 14px; font-weight: 700; color: #16181c; }
+.pv-role { border-radius: 10px; background: #f9f7f2; margin: 0 12px 10px; padding: 8px 10px; }
+.pv-chat { padding: 6px 14px 10px; max-height: 420px; overflow-y: auto; background: #fffdf9; }
+.pv-input-box { margin: 0 12px 12px; border: 1px solid #d3ccba; border-radius: 10px; background: #f9f7f2; }
+.pv-send { background: #1657e9; }
+.pv-tip { padding: 0 14px 12px; font-size: 10.5px; color: #9b978d; }
+
+@media (max-width: 1100px) {
+  .ed-overlay { left: 68px; }
+  .ed-body { grid-template-columns: 170px minmax(0, 1fr); }
+  .ed-preview { grid-column: 1 / -1; position: static !important; }
+}
+@media (max-width: 760px) {
+  .ed-overlay { left: 0; top: 0; }
+  .ed-body { grid-template-columns: 1fr; padding: 14px; }
+  .ed-anchors { position: static; flex-direction: row; flex-wrap: wrap; }
+  .anchor-title, .anchor-note { display: none; }
+  .se-pagehead { padding: 16px 14px 0; }
+}
+
+/* ===== Figma A5 角色设置 / A6 会话框架 / A8 高级设置 ===== */
+.tab-head { margin-bottom: 18px; }
+.tab-head h3 { font-size: 16px; font-weight: 700; color: #16181c; line-height: 1.4; }
+.tab-sub { margin-top: 6px; font-size: 12.5px; color: #77736a; line-height: 1.65; }
+
+.fig-btn-soft,
+.fig-btn-outline,
+.fig-btn-blue {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 34px;
+  padding: 0 18px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex: none;
+  transition: all 0.15s;
+}
+.fig-btn-soft { background: #eeeadf; color: #2b2f36; }
+.fig-btn-soft:hover { background: #e4dfd1; }
+.fig-btn-soft[disabled] { opacity: 0.65; cursor: default; }
+.fig-btn-soft.sm { height: 30px; padding: 0 14px; border-radius: 8px; font-size: 12px; }
+.fig-btn-outline { background: #fffdf9; border: 1px solid #d9d2c2; color: #2b2f36; }
+.fig-btn-outline:hover { border-color: #b9c9f0; color: #1657e9; }
+.fig-btn-outline[disabled] { opacity: 0.6; cursor: default; }
+.fig-btn-outline.sm { height: 30px; padding: 0 12px; border-radius: 8px; font-size: 12px; }
+.fig-btn-blue { background: #1657e9; color: #fff; }
+.fig-btn-blue:hover { background: #1149c9; }
+
+/* A5 角色设置 */
+.role-bind-row { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; flex-wrap: wrap; }
+.role-bind-label { font-size: 12.5px; color: #77736a; }
+.role-bind-pill {
+  display: inline-flex; align-items: center; height: 28px; padding: 0 14px; border-radius: 999px;
+  background: #16181c; color: #fff; font-size: 12px; font-weight: 600;
+}
+.role-bind-empty { font-size: 12px; color: #9b978d; }
+.role-bind-actions { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+.fig-role-list { display: flex; flex-direction: column; gap: 12px; }
+.fig-role-card {
+  position: relative; display: flex; align-items: flex-start; gap: 16px;
+  padding: 16px 18px 14px; background: #f9f7f2; border: 1px solid #e1dbcb; border-radius: 14px;
+}
+.fig-role-avatar {
+  width: 60px; height: 60px; border-radius: 50%; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-family: var(--font-serif); font-size: 24px; font-weight: 600; line-height: 1;
+}
+.fig-role-avatar.orange { background: #fbe4d9; color: #d9532b; }
+.fig-role-avatar.blue { background: #e8efff; color: #1657e9; }
+.fig-role-main { flex: 1; min-width: 0; }
+.fig-role-name-row { display: flex; align-items: center; gap: 8px; padding-right: 72px; min-height: 24px; }
+.fig-role-name { font-size: 16px; font-weight: 700; color: #16181c; }
+.default-badge {
+  display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px;
+  background: #dff3ec; color: #0f8a72; font-size: 11px; font-weight: 600;
+}
+.fig-role-meta { margin-top: 5px; font-size: 12.5px; color: #77736a; line-height: 1.5; }
+.fig-role-tags { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 9px; }
+.fig-role-tags span {
+  display: inline-flex; align-items: center; height: 22px; padding: 0 10px; border-radius: 999px;
+  border: 1px solid #d9d2c2; color: #77736a; font-size: 11px;
+}
+.fig-role-default-tip { margin-top: 10px; font-size: 11.5px; color: #9b978d; line-height: 1.5; }
+.fig-role-set-default { margin-top: 8px; font-size: 12px; font-weight: 700; color: #1657e9; }
+.fig-role-set-default:hover { color: #0f42bc; }
+.fig-role-actions {
+  position: absolute; top: 16px; right: 18px; display: flex; align-items: center; gap: 6px;
+  font-size: 12px; color: #9b978d;
+}
+.fig-role-actions button { font-size: 12px; color: #9b978d; }
+.fig-role-actions button:hover { color: #1657e9; }
+.fig-role-dot { color: #c9c2b3; }
+
+.info-banner {
+  display: flex; align-items: flex-start; gap: 8px;
+  padding: 14px 16px; border-radius: 12px;
+  background: #e8efff; color: #1657e9; font-size: 12.5px; line-height: 1.8;
+}
+.info-banner p { margin: 0; }
+.info-i {
+  flex: none; width: 16px; height: 16px; margin-top: 3px;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-family: Georgia, 'Times New Roman', serif; font-size: 14px; font-weight: 700; line-height: 1;
+}
+.role-info { margin-top: 16px; }
+.role-foot-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  margin-top: 18px; padding-top: 16px; border-top: 1px solid #eae5d9;
+  font-size: 12.5px; color: #77736a;
+}
+
+/* A6 会话框架 */
+.frame-two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+.fig-fld { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.fig-label { font-size: 12.5px; font-weight: 700; color: #16181c; line-height: 1.4; }
+.fig-box {
+  width: 100%; min-height: 40px; padding: 0 12px;
+  border: 1px solid #e1dbcb; border-radius: 10px; background: #fbf9f4;
+  color: #2b2f36; font-size: 13px; display: flex; align-items: center; text-align: left;
+}
+.fig-box-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fig-pick-box { cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+.fig-pick-box:hover { border-color: #b9c9f0; background: #fffdf9; }
+.fig-readonly { color: #77736a; }
+.frame-theme-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.fig-textarea {
+  width: 100%; border: 1px solid #e1dbcb; border-radius: 12px; background: #fbf9f4;
+  padding: 11px 12px; font-size: 13px; line-height: 1.8; color: #2b2f36;
+  resize: none; outline: none; font-family: inherit; transition: border-color 0.15s, background 0.15s;
+}
+.fig-textarea:focus { background: #fff; border-color: #b9c9f0; }
+.frame-divider { height: 1px; background: #eae5d9; margin: 16px 0 14px; }
+.frame-node-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.frame-node-head h4 { font-size: 13.5px; font-weight: 700; color: #16181c; }
+.frame-node-list { display: flex; flex-direction: column; gap: 10px; }
+.frame-node { display: flex; align-items: center; gap: 10px; }
+.frame-node-seq {
+  width: 26px; height: 26px; border-radius: 50%; background: #efeadf; color: #9b978d;
+  font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center;
+  flex: none; transition: all 0.15s;
+}
+.frame-node-seq.active { background: #16181c; color: #fff; }
+.frame-node-input {
+  flex: 1; min-width: 0; height: 40px; border: 1px solid #e1dbcb; border-radius: 10px;
+  background: #fbf9f4; padding: 0 12px; font-size: 13px; color: #2b2f36;
+  outline: none; font-family: inherit; transition: border-color 0.15s, background 0.15s;
+}
+.frame-node-input:focus { background: #fff; border-color: #b9c9f0; }
+.frame-node-del { flex: none; width: 34px; font-size: 12px; color: #9b978d; text-align: center; }
+.frame-node-del:hover { color: #d9532b; }
+.frame-node-empty { padding: 18px 0; text-align: center; font-size: 12.5px; color: #9b978d; }
+
+/* A8 高级设置 */
+.adv-top-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding-bottom: 16px; }
+.speed-seg { display: inline-flex; align-items: center; gap: 2px; height: 40px; padding: 3px; border-radius: 10px; background: #eeeadf; }
+.speed-seg button {
+  height: 34px; min-width: 58px; padding: 0 14px; border-radius: 8px;
+  font-size: 12.5px; color: #77736a; transition: all 0.15s;
+}
+.speed-seg button:hover { color: #2b2f36; }
+.speed-seg button.active { background: #fffdf9; color: #16181c; font-weight: 700; box-shadow: 0 1px 3px rgba(40, 62, 130, 0.08); }
+.fig-select-wrap { width: 100%; }
+.fig-select {
+  width: 100%; appearance: none; -webkit-appearance: none; height: 40px;
+  padding: 0 32px 0 12px; border: 1px solid #e1dbcb; border-radius: 10px;
+  background: #fbf9f4; font-size: 13px; color: #2b2f36; outline: none; cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.fig-select:focus { background: #fff; border-color: #b9c9f0; }
+.fig-select-wrap .sel-arrow { right: 12px; }
+.adv-switch-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 13px 0; border-bottom: 1px solid #eae5d9;
+}
+.adv-switch-row:first-child { border-top: 1px solid #eae5d9; }
+.adv-switch-row:last-child { border-bottom: none; }
+.adv-switch-title { font-size: 13px; font-weight: 700; color: #16181c; line-height: 1.5; }
+.adv-switch-desc { margin-top: 3px; font-size: 11.5px; color: #9b978d; line-height: 1.6; }
+.fig-switch {
+  position: relative; width: 40px; height: 22px; border-radius: 999px; background: #d9d2c4;
+  flex: none; padding: 0; transition: background 0.15s;
+}
+.fig-switch span {
+  position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); transition: transform 0.15s;
+}
+.fig-switch.on { background: #1657e9; }
+.fig-switch.on span { transform: translateX(18px); }
+.adv-info { margin-top: 18px; }
+
+/* 选择知识库文档弹窗 */
+.doc-pick-list { display: flex; flex-direction: column; gap: 8px; max-height: 320px; overflow-y: auto; padding: 2px 0 4px; }
+.doc-pick-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  min-height: 44px; padding: 8px 12px; border: 1px solid #e1dbcb; border-radius: 10px;
+  background: #fbf9f4; text-align: left;
+}
+.doc-pick-item:hover { border-color: #b9c9f0; background: #fffdf9; }
+.doc-pick-item.on { border-color: #1657e9; background: #e8efff; }
+.doc-pick-name { font-size: 13px; color: #16181c; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.doc-pick-meta { flex: none; font-size: 11.5px; color: #9b978d; }
+.doc-pick-empty { padding: 18px 0; text-align: center; font-size: 12.5px; color: #9b978d; }
+
+@media (max-width: 760px) {
+  .frame-two-col, .adv-top-grid { grid-template-columns: 1fr; }
+  .role-foot-row { flex-direction: column; align-items: flex-start; }
+}
 </style>

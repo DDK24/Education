@@ -65,6 +65,12 @@ class Settings:
     llm_base_url: str
     llm_model: str
     llm_timeout: float
+    asr_model: str
+    asr_timeout: float
+    stream_asr_ws_url: str
+    stream_asr_app_id: str
+    stream_asr_access_token: str
+    stream_asr_model: str
     eval_delay_ms: int
     tts_enabled: bool
     tts_voice_female: str
@@ -95,6 +101,13 @@ def load_settings() -> Settings:
         llm_base_url=normalize_llm_base_url(os.getenv("LLM_BASE_URL", DEFAULT_LLM_BASE_URL)),
         llm_model=os.getenv("LLM_MODEL", "gpt-4o-mini"),
         llm_timeout=float(os.getenv("LLM_TIMEOUT", "60")),
+        asr_model=os.getenv("ASR_MODEL", "doubao-seed-2-1-lite-260915").strip() or "doubao-seed-2-1-lite-260915",
+        asr_timeout=float(os.getenv("ASR_TIMEOUT", "45")),
+        stream_asr_ws_url=os.getenv("STREAM_ASR_WS_URL", "").strip(),
+        stream_asr_app_id=os.getenv("STREAM_ASR_APP_ID", "").strip(),
+        stream_asr_access_token=os.getenv("STREAM_ASR_ACCESS_TOKEN", "").strip(),
+        stream_asr_model=os.getenv("STREAM_ASR_MODEL", "seed-asr-realtime-2.5-261225").strip()
+        or "seed-asr-realtime-2.5-261225",
         eval_delay_ms=int(os.getenv("EVAL_DELAY_MS", "1100")),
         tts_enabled=os.getenv("TTS_ENABLED", "true").strip().lower() not in ("0", "false", "off", "no"),
         tts_voice_female=os.getenv("TTS_VOICE_FEMALE", "zh-CN-XiaoyiNeural").strip() or "zh-CN-XiaoyiNeural",

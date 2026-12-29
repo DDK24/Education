@@ -1,113 +1,123 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import {
-  Activity,
-  Award,
-  BookOpen,
-  ChevronRight,
-  Clock,
-  FileQuestion,
-  Flame,
-  FolderOpen,
-  GraduationCap,
-  LayoutGrid,
-  Maximize2,
-  Minimize2,
-  Plus,
-  RefreshCw,
-  Settings2,
-  Trophy,
-  Users,
-} from 'lucide-vue-next'
+import { Settings2 } from 'lucide-vue-next'
 import Modal from '@/components/Modal.vue'
 import { api } from '@/api'
-import type { DashboardData } from '@/api/types'
+import type { DashboardData, ComplianceLogItem } from '@/api/types'
+import { authState } from '@/stores/auth'
 import { toast } from '@/composables/feedback'
-import { fmtDateTime, fmtPercentChange, modeLabel, statusClass } from '@/utils/display'
+import { agentBadge, fmtDateTime, fmtPercentChange, modeLabel, statusClass } from '@/utils/display'
 
 const router = useRouter()
 
-type RangeKey = 'week' | 'month' | 'quarter' | 'year'
+type RangeKey = 'week' | 'month'
 const ranges: { key: RangeKey; label: string }[] = [
   { key: 'week', label: '本周' },
   { key: 'month', label: '本月' },
-  { key: 'quarter', label: '本季' },
-  { key: 'year', label: '本年' },
 ]
 const range = ref<RangeKey>('week')
 const loading = ref(true)
 const data = ref<DashboardData | null>(null)
-const isFull = ref(false)
+const complianceWords = ref<string[]>([])
+const complianceLogs = ref<ComplianceLogItem[]>([])
 
+const userName = computed(() => authState.user?.username || authState.user?.name || 'admin')
+const greeting = computed(() => {
+  const h = new Date().getHours()
+  const word = h < 6 ? '夜深了' : h < 12 ? '上午好' : h < 14 ? '中午好' : h < 18 ? '下午好' : '晚上好'
+  return `${word}，${userName.value}。`
+})
+
+/* 顶部指标：总用户数 / 活跃用户数 / 学习总时长 / 培训场次 */
 const metrics = computed(() => {
   const d = data.value
   if (!d) return []
   const c = d.compare || { users: null, active: null, hours: null, training: null }
   return [
-    { key: 'users', label: '总用户数', value: d.totalUsers, unit: '人', sub: `本月新增 ${d.newUsers} 人`, compare: c.users, icon: Users, tone: 'blue' },
-    { key: 'active', label: '活跃用户', value: d.activeUsers, unit: '人', sub: `活跃率 ${d.activeRate}%`, compare: c.active, icon: Activity, tone: 'green' },
-    { key: 'hours', label: '学习总时长', value: d.totalLearningHours, unit: '小时', sub: `人均在线 ${d.avgOnlineTime} 分钟`, compare: c.hours, icon: Clock, tone: 'purple' },
-    { key: 'training', label: '培训场次', value: d.trainingSessions, unit: '场', sub: `含 SOP 考试 ${d.examCount} 次`, compare: c.training, icon: GraduationCap, tone: 'orange' },
-    { key: 'top', label: '最高分', value: d.topScore, unit: '分', sub: '来自已完成评价', compare: null, icon: Award, tone: 'red' },
-    { key: 'practice', label: '最多练习', value: d.mostPractice, unit: '次', sub: '学员累计完成次数', compare: null, icon: Flame, tone: 'blue' },
+    { key: 'users', label: '总用户数', value: d.totalUsers, unit: '人', sub: `较上${range.value === 'week' ? '周' : '月'} ${fmtPercentChange(c.users)} · 新增 ${d.newUsers}`, dark: true },
+    { key: 'active', label: '活跃用户数', value: d.activeUsers, unit: '人', sub: `活跃率 ${d.activeRate}% · 较上${range.value === 'week' ? '周' : '月'} ${fmtPercentChange(c.active)}`, dark: false },
+    { key: 'hours', label: '学习总时长', value: d.totalLearningHours, unit: '小时', sub: `人均在线 ${d.avgOnlineTime} 分钟`, dark: false },
+    { key: 'training', label: '培训场次', value: d.trainingSessions, unit: '场', sub: `考试人次 ${d.examCount}`, dark: false },
   ]
 })
 
-const resourceLegend = computed(() => {
-  const d = data.value
-  if (!d) return []
-  const total = Math.max(1, d.resourceTotal)
-  const colors = ['#4b8bff', '#37c978', '#8b7bff', '#f5b83d', '#f58f4b']
-  return d.resourceDetail.map((r, i) => ({
-    ...r,
-    color: colors[i % colors.length],
-    percent: typeof r.value === 'number' ? Math.round((r.value / total) * 100) : 0,
-  }))
-})
-
-const donutStyle = computed(() => {
-  const items = resourceLegend.value.filter((r) => typeof r.value === 'number' && r.value > 0)
-  const total = items.reduce((s, r) => s + (r.value as number), 0)
-  if (!total) return { background: '#eef2f9' }
-  let acc = 0
-  const parts = items.map((r) => {
-    const from = (acc / total) * 360
-    acc += r.value as number
-    const to = (acc / total) * 360
-    return `${r.color} ${from}deg ${to}deg`
-  })
-  return { background: `conic-gradient(${parts.join(', ')})` }
-})
-
-const quickItems = computed(() => {
-  const q = data.value?.quickCounts
-  return [
-    { key: 'training', label: '新增培训项目', count: q?.training, icon: GraduationCap, to: '', disabled: true, tip: '培训中心规划中，暂不可用' },
-    { key: 'courseTask', label: '新增课程任务', count: q?.courseTask, icon: LayoutGrid, to: '/admin/tasks/new', disabled: false, tip: '' },
-    { key: 'questionTask', label: '新增试题任务', count: q?.questionTask, icon: FileQuestion, to: '/admin/kb/question', disabled: false, tip: '' },
-    { key: 'publicCourse', label: '新增公开课', count: q?.publicCourse, icon: BookOpen, to: '/admin/kb/course?create=1', disabled: false, tip: '' },
-    { key: 'question', label: '新增试题', count: q?.question, icon: FileQuestion, to: '/admin/kb/question', disabled: false, tip: '' },
-    { key: 'material', label: '新增素材', count: q?.material, icon: FolderOpen, to: '/admin/kb/material', disabled: false, tip: '' },
-  ]
-})
-
-const statusFilter = ref<'全部' | '未开始' | '进行中' | '已暂停' | '已结束'>('全部')
-const statusTabs = ['全部', '未开始', '进行中', '已暂停', '已结束'] as const
+/* 任务看板：按本周 / 本月过滤 */
 const boardTasks = computed(() => {
   const list = data.value?.tasks || []
-  const filtered = statusFilter.value === '全部' ? list : list.filter((t) => t.status === statusFilter.value)
-  return filtered.slice(0, 8)
+  const now = Date.now()
+  const span = (range.value === 'week' ? 7 : 30) * 24 * 3600 * 1000
+  const inRange = list.filter((t) => {
+    const ts = Date.parse((t.updatedAt || t.createdAt || '').replace(' ', 'T'))
+    return Number.isFinite(ts) ? now - ts <= span : true
+  })
+  return (inRange.length ? inRange : list).slice(0, 4)
 })
 
-/* 常用功能（可自定义显示项，持久化到 localStorage） */
+const scriptMap = computed(() => {
+  const m: Record<number, any> = {}
+  for (const s of data.value?.scripts || []) m[s.id] = s
+  return m
+})
+
+function taskInitial(t: any) {
+  const s = scriptMap.value[t.scriptId]
+  const badge = agentBadge(s?.agentKey, s?.agentCategory, s?.name || t.name)
+  return badge
+}
+const toneClass: Record<string, string> = { blue: 'blue', green: 'green', orange: 'orange', purple: 'purple', red: 'red' }
+
+/* 副标题统计 */
+const activeTaskCount = computed(() => (data.value?.tasks || []).filter((t) => t.status === '进行中').length)
+const blockedCount = computed(() => complianceLogs.value.filter((l) => l.source === 'student' && l.action === 'blocked').length)
+const aiFlagCount = computed(() => complianceLogs.value.filter((l) => l.source === 'ai').length)
+const summary = computed(() => {
+  const d = data.value
+  if (!d) return '正在加载今日教学概况…'
+  const pending = complianceLogs.value.length
+  return `今天有 ${activeTaskCount.value} 个陪练任务进行中，${d.activeUsers} 位学员在线学习，合规侧有 ${pending} 条命中记录待查看。`
+})
+
+/* 资源总览 */
+const resourcePrimary = computed(() => {
+  const list = (data.value?.resourceDetail || []).filter((r) => typeof r.value === 'number')
+  if (!list.length) return { label: '资源总数', value: data.value?.resourceTotal || 0 }
+  return [...list].sort((a, b) => (b.value as number) - (a.value as number))[0] as { label: string; value: number }
+})
+const resourceRest = computed(() => {
+  const list = (data.value?.resourceDetail || []).filter((r) => r.label !== resourcePrimary.value.label)
+  return list.map((r) => `${r.label} ${typeof r.value === 'number' ? r.value : 0}`)
+})
+const donutStyle = computed(() => {
+  const total = Math.max(1, data.value?.resourceTotal || 0)
+  const pct = Math.min(100, Math.round((Number(resourcePrimary.value.value) / total) * 100))
+  return { background: `conic-gradient(#1657e9 0 ${pct * 3.6}deg, #eae5d9 ${pct * 3.6}deg 360deg)` }
+})
+
+/* 任务总览 */
+const statusColumns = ['进行中', '未开始', '已结束', '已暂停']
+const statusCounts = computed(() => {
+  const m: Record<string, number> = { 进行中: 0, 未开始: 0, 已结束: 0, 已暂停: 0 }
+  for (const s of data.value?.taskOverview || []) {
+    const key = s.status.replace(/\(\d+\)$/, '')
+    if (key in m) m[key] = s.value
+  }
+  return m
+})
+const taskTotal = computed(() => data.value?.taskTotal || 0)
+const taskBar = computed(() => {
+  if (!taskTotal.value) return 0
+  return Math.min(100, Math.round((statusCounts.value['进行中'] / taskTotal.value) * 100))
+})
+
+/* 常用功能 */
 const ALL_COMMON = [
-  { key: 'profile', label: '学员画像', desc: '查看学员能力与成长', icon: Users, to: '/admin/data?tab=profile' },
-  { key: 'script', label: '新建剧本', desc: '创建会话剧本与能力雷达', icon: BookOpen, to: '/admin/scripts?new=1' },
-  { key: 'task', label: '新建任务', desc: '发布新的对练任务', icon: LayoutGrid, to: '/admin/tasks/new' },
-  { key: 'course', label: '新建公开课', desc: '维护公开课与分类', icon: GraduationCap, to: '/admin/kb/course?create=1' },
+  { key: 'profile', label: '学员画像', desc: '看每位学员的训练档案', tone: 'orange', to: '/admin/data?tab=profile' },
+  { key: 'script', label: '新建剧本', desc: '搭一套可复用的剧本', tone: 'blue', to: '/admin/scripts?new=1' },
+  { key: 'upload', label: '上传资料', desc: '产品资料与话术文档', tone: 'green', to: '/admin/kb/docs?upload=1' },
+  { key: 'compliance', label: '合规词库', desc: `${complianceWords.value.length || 0} 条红线词与命中记录`, tone: 'amber', to: '/admin/compliance' },
 ]
-const commonVisible = ref<string[]>(['profile', 'script', 'task', 'course'])
+const commonVisible = ref<string[]>(['profile', 'script', 'upload', 'compliance'])
 const commonModal = ref(false)
 const commonDraft = ref<string[]>([])
 const commonItems = computed(() => ALL_COMMON.filter((i) => commonVisible.value.includes(i.key)))
@@ -135,30 +145,23 @@ function saveCommon() {
 }
 
 /* 排行 */
-const rankType = ref<'llm' | 'sop'>('llm')
 const rankTaskId = ref<number | 'all'>('all')
-const rankRows = computed(() => (data.value?.ranking?.[rankType.value] || []))
-const rankTaskOptions = computed(() => rankRows.value.map((r: any) => ({ id: r.taskId ?? r.sopId, name: r.taskName })))
+const rankRows = computed(() => data.value?.ranking?.llm || [])
+const rankOptions = computed(() => rankRows.value.map((r) => ({ id: r.taskId, name: r.taskName })))
 const rankFiltered = computed(() => {
   const rows = rankRows.value
   if (rankTaskId.value === 'all') return rows
-  return rows.filter((r: any) => (r.taskId ?? r.sopId) === rankTaskId.value)
+  return rows.filter((r) => r.taskId === rankTaskId.value)
 })
 const rankTop = computed(() => {
   const rows = rankFiltered.value
   if (!rows.length) return null
-  const best = [...rows].sort((a: any, b: any) => b.topScore - a.topScore)[0]
-  return { group: best.group, value: best.topScore, task: best.taskName }
+  return [...rows].sort((a, b) => b.topScore - a.topScore)[0]
 })
 const rankMost = computed(() => {
   const rows = rankFiltered.value
   if (!rows.length) return null
-  const best = [...rows].sort((a: any, b: any) => b.mostPractice - a.mostPractice)[0]
-  return { group: best.group, value: best.mostPractice, task: best.taskName }
-})
-
-watch(rankType, () => {
-  rankTaskId.value = 'all'
+  return [...rows].sort((a, b) => b.mostPractice - a.mostPractice)[0]
 })
 
 async function load() {
@@ -172,281 +175,202 @@ async function load() {
   }
 }
 
-watch(range, load)
-
-function goQuick(item: { disabled: boolean; to: string; tip: string }) {
-  if (item.disabled) return
-  router.push(item.to)
-}
-
-function onFullscreen() {
-  if (!document.fullscreenElement) {
-    document.documentElement.requestFullscreen?.().then(() => (isFull.value = true)).catch(() => toast('当前浏览器不支持全屏', 'info'))
-  } else {
-    document.exitFullscreen?.().then(() => (isFull.value = false))
+async function loadCompliance() {
+  try {
+    const [w, logs] = await Promise.all([api.listComplianceWords(), api.listComplianceLogs(100)])
+    complianceWords.value = w.words || []
+    complianceLogs.value = logs || []
+  } catch (e) {
+    /* ignore */
   }
 }
 
+watch(range, load)
 onMounted(() => {
   try {
     const saved = JSON.parse(localStorage.getItem('admin_common_fns') || 'null')
-    if (Array.isArray(saved) && saved.length) commonVisible.value = saved.filter((k) => ALL_COMMON.some((i) => i.key === k))
+    if (Array.isArray(saved) && saved.length) commonVisible.value = saved.filter((k) => ['profile', 'script', 'upload', 'compliance'].includes(k))
   } catch (e) {
     /* ignore */
   }
   load()
+  loadCompliance()
 })
 </script>
 
 <template>
   <div class="page-pad home">
-    <div class="page-head">
+    <!-- 页头 -->
+    <div class="hero-head">
       <div>
-        <h1 class="page-title">教学首页</h1>
-        <p class="page-sub">教学数据总览 · 指标均由真实练习与评价数据实时计算</p>
+        <h1 class="hero-title">{{ greeting }}</h1>
+        <p class="hero-sub">{{ summary }}</p>
       </div>
-      <div class="head-right">
-        <div class="seg-tabs">
-          <button v-for="r in ranges" :key="r.key" class="seg" :class="{ active: range === r.key }" @click="range = r.key">
-            {{ r.label }}
-          </button>
-        </div>
-        <button class="btn btn-ghost icon-only" title="刷新" :disabled="loading" @click="load">
-          <RefreshCw :size="16" :class="{ spin: loading }" />
-        </button>
-        <button class="btn btn-ghost icon-only" :title="isFull ? '退出全屏' : '全屏'" @click="onFullscreen">
-          <Minimize2 v-if="isFull" :size="16" />
-          <Maximize2 v-else :size="16" />
-        </button>
+      <div class="hero-actions">
+        <button class="btn btn-outline" @click="router.push('/admin/data')">查看数据中心</button>
+        <button class="btn btn-primary" @click="router.push('/admin/tasks/new')">＋ 新建会话任务</button>
       </div>
     </div>
 
-    <!-- 指标卡 -->
-    <div class="metric-grid">
+    <!-- 四项指标 -->
+    <div class="kpi-grid">
       <template v-if="loading && !data">
-        <div v-for="i in 6" :key="i" class="card metric-card sk-card">
-          <div class="sk sk-line" style="width: 40%"></div>
+        <div v-for="i in 4" :key="i" class="kpi-card">
+          <div class="sk sk-line" style="width: 42%"></div>
           <div class="sk sk-num"></div>
-          <div class="sk sk-line" style="width: 60%"></div>
+          <div class="sk sk-line" style="width: 62%"></div>
         </div>
       </template>
       <template v-else>
-        <div v-for="m in metrics" :key="m.key" class="card metric-card">
-          <div class="metric-top">
-            <span class="metric-label">{{ m.label }}</span>
-            <span class="metric-ico" :class="m.tone"><component :is="m.icon" :size="16" /></span>
-          </div>
-          <div class="metric-value">{{ m.value }}<small>{{ m.unit }}</small></div>
-          <div class="metric-foot">
-            <span class="metric-sub">{{ m.sub }}</span>
-            <span v-if="m.compare !== null" class="metric-cmp" :class="{ up: (m.compare || 0) > 0, down: (m.compare || 0) < 0 }">
-              较上期 {{ fmtPercentChange(m.compare) }}
-            </span>
-          </div>
+        <div v-for="m in metrics" :key="m.key" class="kpi-card" :class="{ dark: m.dark }">
+          <div class="kpi-label">{{ m.label }}</div>
+          <div class="kpi-num">{{ m.value }}<small>{{ m.unit }}</small></div>
+          <div class="kpi-sub">{{ m.sub }}</div>
         </div>
       </template>
     </div>
 
-    <!-- 资源概览 + 任务概览 -->
-    <div class="two-col">
-      <div class="card panel">
-        <div class="panel-head">
-          <h3 class="card-title">资源概览</h3>
-          <span class="panel-hint">知识库真实资源统计</span>
-        </div>
-        <div v-if="data" class="resource-body">
-          <div class="donut-wrap">
-            <div class="donut" :style="donutStyle">
-              <div class="donut-hole">
-                <b>{{ data.resourceTotal }}</b>
-                <span>资源总数</span>
+    <div class="home-grid">
+      <div class="home-main">
+        <!-- 任务看板 -->
+        <section class="panel board">
+          <div class="panel-head">
+            <div class="ph-left">
+              <h2 class="panel-title">任务看板</h2>
+              <span class="panel-sub">进行中的陪练任务与学员完成情况</span>
+            </div>
+            <div class="ph-right">
+              <div class="fig-tabs">
+                <button v-for="r in ranges" :key="r.key" class="fig-tab" :class="{ active: range === r.key }" @click="range = r.key">
+                  {{ r.label }}
+                </button>
+              </div>
+              <button class="link" @click="router.push('/admin/tasks')">全部任务 →</button>
+            </div>
+          </div>
+          <div class="board-list">
+            <div v-for="t in boardTasks" :key="t.id" class="board-row">
+              <div class="task-avatar" :class="toneClass[taskInitial(t).tone]">{{ taskInitial(t).char }}</div>
+              <div class="task-main">
+                <div class="task-name">{{ t.name }}</div>
+                <div class="task-desc">{{ modeLabel(t.mode) }} · {{ t.desc || 'AI 扮演真实客户' }}</div>
+              </div>
+              <div class="task-meta">
+                <span class="tag blue">{{ modeLabel(t.mode) }}</span>
+                <span class="tag" :class="statusClass(t.status)"><i class="dot"></i>{{ t.status }}</span>
+                <span class="task-people">{{ t.practicedCount || 0 }} 人练过</span>
+                <span class="task-time">{{ fmtDateTime(t.updatedAt).slice(5) }}</span>
+                <button class="link" @click="router.push(`/admin/tasks/${t.id}/edit`)">去编辑 →</button>
               </div>
             </div>
-          </div>
-          <div class="resource-legend">
-            <div v-for="r in resourceLegend" :key="r.key" class="legend-row">
-              <span class="legend-dot" :style="{ background: r.color }"></span>
-              <span class="legend-label">{{ r.label }}</span>
-              <span class="legend-bar"><i :style="{ width: r.percent + '%', background: r.color }"></i></span>
-              <b class="legend-val">{{ r.value }}</b>
+            <div v-if="!boardTasks.length && !loading" class="empty">
+              <p>暂无陪练任务，点击右上角新建会话任务</p>
             </div>
           </div>
-        </div>
-        <div v-else class="sk-block"></div>
-      </div>
+        </section>
 
-      <div class="card panel">
-        <div class="panel-head">
-          <h3 class="card-title">任务概览</h3>
-          <button class="link" @click="router.push('/admin/tasks')">查看全部 <ChevronRight :size="13" /></button>
-        </div>
-        <div v-if="data" class="overview-body">
-          <div class="ov-type-list">
-            <div v-for="row in data.taskOverviewByType || []" :key="row.key" class="ov-type">
-              <div class="ov-type-head">
-                <span class="ov-type-name">{{ row.label }}</span>
-                <b>{{ row.count }}</b>
-              </div>
-              <div class="ov-bar">
-                <i :style="{ width: (data.taskTotal ? Math.min(100, (row.count / Math.max(1, data.taskTotal)) * 100) : 0) + '%' }"></i>
-              </div>
-              <div v-if="row.byStatus" class="ov-status-mini">
-                <span v-for="(v, k) in row.byStatus" :key="k">{{ k }} {{ v }}</span>
-              </div>
-              <div v-else class="ov-status-mini">
-                <span>已启用 {{ row.enabled ?? 0 }} 个</span>
+        <!-- 资源总览 + 任务总览 -->
+        <div class="bottom-two">
+          <section class="panel mini">
+            <div class="panel-head">
+              <h2 class="panel-title">资源总览</h2>
+              <button class="link plain" @click="router.push('/admin/kb/docs')">管理资源</button>
+            </div>
+            <div v-if="data" class="res-body">
+              <div class="donut" :style="donutStyle"><i>{{ data.resourceTotal }}</i></div>
+              <div class="res-info">
+                <div class="res-primary">{{ resourcePrimary.label }} <b>{{ resourcePrimary.value }}</b></div>
+                <div v-for="(line, idx) in resourceRest.slice(0, 2)" :key="idx" class="res-line">{{ line }}</div>
               </div>
             </div>
-          </div>
-          <div class="ov-status-list">
-            <div v-for="s in data.taskOverview" :key="s.status" class="ov-status-row">
-              <span class="legend-dot" :style="{ background: s.color }"></span>
-              <span class="legend-label">{{ s.status.replace(/\(\d+\)$/, '') }}</span>
-              <b class="legend-val">{{ s.value }}</b>
+          </section>
+
+          <section class="panel mini">
+            <div class="panel-head">
+              <h2 class="panel-title">任务总览</h2>
+              <button class="link plain" @click="router.push('/admin/tasks')">全部任务</button>
             </div>
-          </div>
-        </div>
-        <div v-else class="sk-block"></div>
-      </div>
-    </div>
-
-    <!-- 快捷入口 -->
-    <div class="quick-grid">
-      <button
-        v-for="q in quickItems"
-        :key="q.key"
-        class="card quick-card"
-        :class="{ disabled: q.disabled }"
-        :disabled="q.disabled"
-        :title="q.tip"
-        @click="goQuick(q)"
-      >
-        <span class="quick-ico"><component :is="q.icon" :size="18" /></span>
-        <span class="quick-main">
-          <span class="quick-label">{{ q.label }}</span>
-          <span class="quick-count">{{ q.count === null || q.count === undefined ? '规划中' : `${q.count} 项` }}</span>
-        </span>
-        <Plus v-if="!q.disabled" :size="15" class="quick-plus" />
-      </button>
-    </div>
-
-    <!-- 任务看板 -->
-    <div class="card panel board">
-      <div class="panel-head">
-        <div class="board-head-left">
-          <h3 class="card-title">任务看板</h3>
-          <div class="board-tabs">
-            <button
-              v-for="s in statusTabs"
-              :key="s"
-              class="board-tab"
-              :class="{ active: statusFilter === s }"
-              @click="statusFilter = s"
-            >
-              {{ s }}
-            </button>
-          </div>
-        </div>
-        <button class="link" @click="router.push('/admin/tasks')">更多 <ChevronRight :size="13" /></button>
-      </div>
-      <div class="table-wrap">
-        <table class="table">
-          <thead>
-            <tr>
-              <th>任务名称</th>
-              <th>类型</th>
-              <th>分组</th>
-              <th>状态</th>
-              <th>对练模式</th>
-              <th>练习要求</th>
-              <th>更新时间</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="t in boardTasks" :key="t.id">
-              <td><b class="task-name">{{ t.name }}</b></td>
-              <td>大模型对练</td>
-              <td>{{ t.group || '未分组' }}</td>
-              <td><span class="tag" :class="statusClass(t.status)">{{ t.status }}</span></td>
-              <td>{{ modeLabel(t.mode) }}</td>
-              <td>{{ t.progress?.completedTimes || 0 }} / {{ t.requiredTimes }} 次</td>
-              <td class="muted">{{ fmtDateTime(t.updatedAt) }}</td>
-              <td>
-                <button class="link" @click="router.push(`/admin/tasks/${t.id}/edit`)">编辑</button>
-              </td>
-            </tr>
-            <tr v-if="!boardTasks.length">
-              <td colspan="8">
-                <div class="empty">
-                  <div class="empty-ico"><LayoutGrid :size="22" /></div>
-                  <p>{{ statusFilter === '全部' ? '暂无任务，去创建第一个对练任务吧' : `暂无「${statusFilter}」状态的任务` }}</p>
+            <div v-if="data" class="ov-body">
+              <div class="ov-cols">
+                <div v-for="s in statusColumns" :key="s" class="ov-col">
+                  <span>{{ s }}</span>
+                  <b>{{ statusCounts[s] }}</b>
                 </div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <!-- 常用功能 + 排行 -->
-    <div class="two-col">
-      <div class="card panel">
-        <div class="panel-head">
-          <h3 class="card-title">常用功能</h3>
-          <button class="icon-btn" title="自定义常用功能" @click="openCommonModal"><Settings2 :size="15" /></button>
+              </div>
+              <div class="ov-bar"><i :style="{ width: taskBar + '%' }"></i></div>
+            </div>
+          </section>
         </div>
-        <div class="common-grid">
-          <button v-for="c in commonItems" :key="c.key" class="common-item" @click="router.push(c.to)">
-            <span class="common-ico"><component :is="c.icon" :size="18" /></span>
-            <span class="common-text">
+      </div>
+
+      <!-- 右栏 -->
+      <aside class="home-rail">
+        <section class="panel rail-card">
+          <div class="panel-head">
+            <h2 class="panel-title">常用功能</h2>
+            <button class="icon-btn" title="自定义常用功能" @click="openCommonModal"><Settings2 :size="15" /></button>
+          </div>
+          <div class="common-list">
+            <button v-for="c in commonItems" :key="c.key" class="common-row" @click="router.push(c.to)">
+              <i class="common-dot" :class="c.tone"></i>
               <b>{{ c.label }}</b>
               <small>{{ c.desc }}</small>
-            </span>
-            <ChevronRight :size="14" class="common-arrow" />
-          </button>
-        </div>
-      </div>
+              <em>›</em>
+            </button>
+          </div>
+        </section>
 
-      <div class="card panel">
-        <div class="panel-head">
-          <h3 class="card-title">机构 &amp; 部门排行</h3>
-          <div class="rank-tools">
-            <div class="rank-tabs">
-              <button :class="{ active: rankType === 'llm' }" @click="rankType = 'llm'">大模型对练</button>
-              <button :class="{ active: rankType === 'sop' }" @click="rankType = 'sop'">SOP 陪练</button>
-            </div>
-            <select v-model="rankTaskId" class="sel rank-sel">
-              <option value="all">全部任务</option>
-              <option v-for="o in rankTaskOptions" :key="o.id" :value="o.id">{{ o.name }}</option>
+        <section class="panel rail-card">
+          <div class="panel-head">
+            <h2 class="panel-title">机构 &amp; 部门排行</h2>
+            <select v-model="rankTaskId" class="rank-sel">
+              <option value="all">大模型对练</option>
+              <option v-for="o in rankOptions" :key="o.id" :value="o.id">{{ o.name }}</option>
             </select>
           </div>
-        </div>
-        <div v-if="rankTop && rankMost" class="rank-body">
-          <div class="rank-card">
-            <span class="rank-ico gold"><Trophy :size="18" /></span>
-            <div>
-              <div class="rank-cap">最高得分</div>
-              <div class="rank-group">{{ rankTop.group }}</div>
-              <div class="rank-val">{{ rankTop.value }} <small>分</small></div>
-              <div class="rank-from">{{ rankTop.task }}</div>
+          <div v-if="rankTop && rankMost" class="rank-list">
+            <div class="rank-row">
+              <span class="rank-badge top">1</span>
+              <div class="rank-main">
+                <b>最高得分 {{ rankTop.group }}</b>
+                <small>{{ rankTop.taskName }}</small>
+              </div>
+              <div class="rank-val">{{ rankTop.topScore }}<small>分</small></div>
+            </div>
+            <div class="rank-row">
+              <span class="rank-badge">2</span>
+              <div class="rank-main">
+                <b>最多练习 {{ rankMost.group }}</b>
+                <small>{{ rankMost.taskName }}</small>
+              </div>
+              <div class="rank-val">{{ rankMost.mostPractice }}<small>次</small></div>
             </div>
           </div>
-          <div class="rank-card">
-            <span class="rank-ico blue"><Flame :size="18" /></span>
-            <div>
-              <div class="rank-cap">最多练习</div>
-              <div class="rank-group">{{ rankMost.group }}</div>
-              <div class="rank-val">{{ rankMost.value }} <small>次</small></div>
-              <div class="rank-from">{{ rankMost.task }}</div>
+          <div v-else class="empty" style="padding: 16px 0">暂无大模型对练练习数据</div>
+        </section>
+
+        <section class="panel rail-card">
+          <div class="panel-head">
+            <h2 class="panel-title">合规速览</h2>
+            <span class="warn-chip">今日需关注</span>
+          </div>
+          <div class="compliance-stats">
+            <div class="cs-col">
+              <span>红线词</span>
+              <b>{{ complianceWords.length }}</b>
+            </div>
+            <div class="cs-col">
+              <span>学员拦截</span>
+              <b class="red">{{ blockedCount }}</b>
+            </div>
+            <div class="cs-col">
+              <span>输出标记</span>
+              <b class="amber">{{ aiFlagCount }}</b>
             </div>
           </div>
-        </div>
-        <div v-else class="empty rank-empty">
-          <div class="empty-ico"><Trophy :size="22" /></div>
-          <p>暂无{{ rankType === 'llm' ? '大模型对练' : 'SOP 陪练' }}练习数据，完成练习后自动生成排行</p>
-        </div>
-      </div>
+          <button class="compliance-btn" @click="router.push('/admin/compliance')">查看合规与审计 →</button>
+        </section>
+      </aside>
     </div>
 
     <Modal v-model="commonModal" title="自定义常用功能" width="420px">
@@ -465,137 +389,234 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.home { display: flex; flex-direction: column; gap: 16px; }
-.page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.page-title { font-size: 21px; font-weight: 800; color: #1b2a44; margin: 0; }
-.page-sub { margin: 5px 0 0; font-size: 12.5px; color: #8b99ad; }
-.head-right { display: flex; align-items: center; gap: 8px; }
-.icon-only { width: 34px; height: 34px; padding: 0; justify-content: center; }
-.spin { animation: spin 0.9s linear infinite; }
-@keyframes spin { to { transform: rotate(360deg); } }
+.home { display: flex; flex-direction: column; }
+.hero-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
+.hero-title { font-size: 30px; font-weight: 700; line-height: 1.3; color: #16181c; letter-spacing: 0.2px; }
+.hero-sub { margin-top: 8px; font-size: 13.5px; color: #77736a; }
+.hero-actions { display: flex; align-items: center; gap: 10px; flex: none; }
 
-.metric-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
-.metric-card { padding: 14px 15px; display: flex; flex-direction: column; gap: 8px; min-height: 112px; }
-.metric-top { display: flex; align-items: center; justify-content: space-between; }
-.metric-label { font-size: 12.5px; color: #7a899f; font-weight: 600; }
-.metric-ico { width: 30px; height: 30px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center; }
-.metric-ico.blue { background: #edf3ff; color: #3b74f5; }
-.metric-ico.green { background: #e9f9f0; color: #1f9d61; }
-.metric-ico.purple { background: #f2efff; color: #7c63f0; }
-.metric-ico.orange { background: #fff4e6; color: #d98a24; }
-.metric-ico.red { background: #fff0ee; color: #e0573f; }
-.metric-value { font-size: 27px; font-weight: 800; color: #1b2a44; line-height: 1.1; }
-.metric-value small { font-size: 12px; font-weight: 500; color: #8b99ad; margin-left: 4px; }
-.metric-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-.metric-sub { font-size: 11.5px; color: #98a4b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.metric-cmp { font-size: 11px; padding: 1px 6px; border-radius: 999px; background: #f1f4f9; color: #8b99ad; white-space: nowrap; }
-.metric-cmp.up { background: #e9f9f0; color: #1f9d61; }
-.metric-cmp.down { background: #fff0ee; color: #e0573f; }
+.kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-bottom: 20px; }
+.kpi-card {
+  min-height: 116px;
+  padding: 18px 22px 16px;
+  border-radius: 16px;
+  background: #fffdf9;
+  border: 1px solid #e1dbcb;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.kpi-card.dark { background: #16181c; border-color: #16181c; }
+.kpi-label { font-size: 12.5px; color: #77736a; }
+.kpi-card.dark .kpi-label { color: #a9acb3; }
+.kpi-num {
+  margin-top: 4px;
+  font-family: var(--font-serif);
+  font-size: 32px;
+  font-weight: 400;
+  line-height: 1.2;
+  color: #16181c;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.kpi-card.dark .kpi-num { color: #f4f1ea; }
+.kpi-num small { font-family: var(--font); font-size: 12px; font-weight: 500; color: #77736a; }
+.kpi-card.dark .kpi-num small { color: #a9acb3; }
+.kpi-sub { margin-top: 8px; font-size: 11.5px; color: #77736a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kpi-card.dark .kpi-sub { color: #a9acb3; }
 
-.sk-card { gap: 12px; }
-.sk { border-radius: 6px; background: linear-gradient(90deg, #eef2f8 25%, #f7f9fc 37%, #eef2f8 63%); background-size: 400% 100%; animation: sk 1.2s ease infinite; }
+.sk { border-radius: 6px; background: linear-gradient(90deg, #efeae0 25%, #faf8f3 37%, #efeae0 63%); background-size: 400% 100%; animation: sk 1.2s ease infinite; }
 .sk-line { height: 11px; }
-.sk-num { height: 26px; width: 55%; }
-.sk-block { height: 150px; border-radius: 10px; background: linear-gradient(90deg, #eef2f8 25%, #f7f9fc 37%, #eef2f8 63%); background-size: 400% 100%; animation: sk 1.2s ease infinite; }
+.sk-num { height: 28px; width: 52%; margin: 10px 0 10px; }
 @keyframes sk { 0% { background-position: 100% 0; } 100% { background-position: 0 0; } }
 
-.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-.panel { padding: 15px 16px; }
-.panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
-.panel-hint { font-size: 11.5px; color: #98a4b8; }
-.card-title { margin: 0; font-size: 14.5px; font-weight: 700; color: #1f2d44; }
-.link { display: inline-flex; align-items: center; gap: 2px; border: none; background: transparent; color: #3b74f5; font-size: 12.5px; cursor: pointer; padding: 0; }
-.link:hover { color: #2458d6; }
+.home-grid { display: grid; grid-template-columns: minmax(0, 1fr) 368px; gap: 32px; align-items: start; }
+.home-main { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.home-rail { display: flex; flex-direction: column; gap: 18px; }
+.panel { background: #fffdf9; border: 1px solid #e1dbcb; border-radius: 16px; padding: 20px 22px; }
+.board { padding: 20px 22px 8px; }
+.panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.ph-left { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.ph-right { display: flex; align-items: center; gap: 16px; flex: none; }
+.panel-title { font-size: 15px; font-weight: 700; color: #16181c; }
+.panel-sub { font-size: 12px; color: #9b978d; }
+.board-list { display: flex; flex-direction: column; }
+.board-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 0;
+  border-top: 1px solid #eae5d9;
+}
+.task-avatar {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-serif);
+  font-size: 17px;
+  font-weight: 700;
+  flex: none;
+  background: #e9efff;
+  color: #0f42bc;
+}
+.task-avatar.green { background: #e1f2ed; color: #0e8a76; }
+.task-avatar.orange { background: #faefd9; color: #b97413; }
+.task-avatar.purple { background: #efeafe; color: #6b4fd8; }
+.task-avatar.red { background: #fdecea; color: #c0392b; }
+.task-main { flex: 1; min-width: 120px; }
+.task-name { font-size: 14px; font-weight: 700; color: #16181c; }
+.task-desc { margin-top: 3px; font-size: 11.5px; color: #9b978d; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 250px; }
+.task-meta { display: flex; align-items: center; gap: 10px; flex: none; }
+.task-meta .dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; display: inline-block; }
+.task-people { font-size: 12px; color: #77736a; white-space: nowrap; }
+.task-time { font-size: 11px; color: #9b978d; white-space: nowrap; }
 
-.resource-body { display: flex; align-items: center; gap: 22px; }
-.donut-wrap { flex: none; }
-.donut { width: 132px; height: 132px; border-radius: 50%; display: flex; align-items: center; justify-content: center; }
-.donut-hole { width: 92px; height: 92px; border-radius: 50%; background: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; box-shadow: inset 0 0 0 1px #f0f3f9; }
-.donut-hole b { font-size: 22px; color: #1b2a44; line-height: 1.1; }
-.donut-hole span { font-size: 11px; color: #8b99ad; }
-.resource-legend { flex: 1; display: flex; flex-direction: column; gap: 9px; min-width: 0; }
-.legend-row { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: #4a5a72; }
-.legend-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
-.legend-label { width: 86px; flex: none; white-space: nowrap; }
-.legend-bar { flex: 1; height: 6px; border-radius: 999px; background: #f1f4f9; overflow: hidden; }
-.legend-bar i { display: block; height: 100%; border-radius: 999px; }
-.legend-val { width: 34px; text-align: right; color: #1f2d44; font-size: 13px; }
+.bottom-two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.mini { padding: 18px 22px; }
+.res-body { display: flex; align-items: center; gap: 24px; }
+.donut {
+  width: 70px;
+  height: 70px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  position: relative;
+}
+.donut i {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: #fffdf9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-style: normal;
+  font-family: var(--font-serif);
+  font-size: 20px;
+  color: #16181c;
+}
+.res-info { display: flex; flex-direction: column; gap: 4px; }
+.res-primary { font-size: 12.5px; font-weight: 700; color: #16181c; display: flex; align-items: baseline; gap: 10px; }
+.res-primary b { font-weight: 700; }
+.res-line { font-size: 11.5px; color: #9b978d; }
+.ov-cols { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.ov-col { display: flex; flex-direction: column; gap: 2px; }
+.ov-col span { font-size: 11.5px; color: #77736a; }
+.ov-col b { font-family: var(--font-serif); font-size: 22px; font-weight: 400; color: #16181c; line-height: 1.3; }
+.ov-bar { margin-top: 12px; height: 7px; border-radius: 4px; background: #eae5d9; overflow: hidden; }
+.ov-bar i { display: block; height: 100%; border-radius: 4px; background: #1657e9; transition: width 0.3s; }
 
-.overview-body { display: flex; gap: 18px; align-items: stretch; }
-.ov-type-list { flex: 1; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.ov-type { background: #fafcff; border: 1px solid #eef2fa; border-radius: 10px; padding: 10px 12px; }
-.ov-type-head { display: flex; align-items: center; justify-content: space-between; font-size: 13px; color: #33455f; }
-.ov-type-head b { font-size: 17px; color: #1b2a44; }
-.ov-bar { margin-top: 7px; height: 7px; border-radius: 999px; background: #eef2f9; overflow: hidden; }
-.ov-bar i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #6aa0ff, #2f6bff); }
-.ov-status-mini { margin-top: 7px; display: flex; flex-wrap: wrap; gap: 6px; font-size: 11px; color: #8b99ad; }
-.ov-status-list { width: 132px; flex: none; display: flex; flex-direction: column; gap: 9px; justify-content: center; border-left: 1px dashed #edf1f8; padding-left: 16px; }
-.ov-status-row { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: #4a5a72; }
-.ov-status-row .legend-val { margin-left: auto; }
+.rail-card { padding: 18px 22px; }
+.common-list { display: flex; flex-direction: column; gap: 6px; }
+.common-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 42px;
+  padding: 0 2px;
+  text-align: left;
+  border-radius: 8px;
+}
+.common-row:hover b { color: #1657e9; }
+.common-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: #1657e9; }
+.common-dot.orange { background: #de5327; }
+.common-dot.blue { background: #1657e9; }
+.common-dot.green { background: #0e8a76; }
+.common-dot.amber { background: #b97413; }
+.common-row b { font-size: 13px; font-weight: 700; color: #16181c; white-space: nowrap; }
+.common-row small { flex: 1; font-size: 11.5px; color: #9b978d; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.common-row em { font-style: normal; font-size: 15px; font-weight: 700; color: #9b978d; }
 
-.quick-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
-.quick-card { display: flex; align-items: center; gap: 10px; padding: 12px 13px; border: 1px solid #eef2fa; cursor: pointer; text-align: left; transition: all 0.15s; background: #fff; }
-.quick-card:hover { border-color: #cfe0ff; box-shadow: 0 8px 22px rgba(60, 100, 200, 0.1); transform: translateY(-1px); }
-.quick-card.disabled { cursor: not-allowed; opacity: 0.55; }
-.quick-card.disabled:hover { transform: none; box-shadow: none; border-color: #eef2fa; }
-.quick-ico { width: 34px; height: 34px; border-radius: 10px; background: #edf3ff; color: #3b74f5; display: inline-flex; align-items: center; justify-content: center; flex: none; }
-.quick-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.quick-label { font-size: 12.5px; font-weight: 600; color: #2b3b53; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.quick-count { font-size: 11px; color: #8b99ad; }
-.quick-plus { color: #9db4e6; flex: none; }
+.rank-sel {
+  border: none;
+  background: transparent;
+  font-size: 11.5px;
+  color: #9b978d;
+  outline: none;
+  cursor: pointer;
+  max-width: 120px;
+  text-align: right;
+}
+.rank-list { display: flex; flex-direction: column; }
+.rank-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid #eae5d9; }
+.rank-row:first-child { border-top: none; padding-top: 4px; }
+.rank-badge {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: #eae5d9;
+  color: #2b2f36;
+  font-family: var(--font-serif);
+  font-size: 15px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.rank-badge.top { background: #de5327; color: #fff; }
+.rank-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.rank-main b { font-size: 13.5px; font-weight: 700; color: #16181c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rank-main small { font-size: 11.5px; color: #9b978d; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rank-val { font-family: var(--font-serif); font-size: 26px; color: #16181c; flex: none; display: flex; align-items: baseline; gap: 3px; }
+.rank-val small { font-family: var(--font); font-size: 11.5px; font-weight: 700; color: #77736a; }
 
-.board-head-left { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
-.board-tabs { display: flex; gap: 4px; background: #f4f7fc; padding: 3px; border-radius: 9px; }
-.board-tab { border: none; background: transparent; padding: 5px 11px; border-radius: 7px; font-size: 12px; color: #5b6b83; cursor: pointer; }
-.board-tab.active { background: #fff; color: #2f6bff; font-weight: 600; box-shadow: 0 2px 8px rgba(47, 107, 255, 0.1); }
-.table-wrap { overflow-x: auto; }
-.table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-.table th { text-align: left; padding: 9px 10px; color: #8b99ad; font-weight: 600; background: #fafcff; white-space: nowrap; }
-.table td { padding: 10px; border-top: 1px solid #f1f4f9; color: #46566e; vertical-align: middle; }
-.task-name { color: #1f2d44; font-weight: 600; }
-.muted { color: #98a4b8; white-space: nowrap; }
+.warn-chip { padding: 3px 11px; border-radius: 11px; background: #faefd9; color: #b97413; font-size: 11px; font-weight: 700; }
+.compliance-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  padding: 12px 0 14px;
+  border-top: 1px solid #eae5d9;
+  border-bottom: 1px solid #eae5d9;
+}
+.cs-col { display: flex; flex-direction: column; gap: 2px; padding-left: 2px; border-left: 1px solid #eae5d9; }
+.cs-col:first-child { border-left: none; padding-left: 0; }
+.cs-col:nth-child(2) { padding-left: 12px; }
+.cs-col:nth-child(3) { padding-left: 12px; }
+.cs-col span { font-size: 11.5px; color: #77736a; }
+.cs-col b { font-family: var(--font-serif); font-size: 28px; font-weight: 400; color: #16181c; line-height: 1.3; }
+.cs-col b.red { color: #c0392b; }
+.cs-col b.amber { color: #b97413; }
+.compliance-btn {
+  margin-top: 14px;
+  width: 100%;
+  height: 34px;
+  border-radius: 9px;
+  background: #eae5d9;
+  color: #2b2f36;
+  font-size: 12px;
+  font-weight: 700;
+}
+.compliance-btn:hover { background: #e0d9c9; }
 
-.common-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.common-item { display: flex; align-items: center; gap: 10px; padding: 12px; border: 1px solid #eef2fa; border-radius: 11px; background: #fafcff; cursor: pointer; text-align: left; transition: all 0.15s; }
-.common-item:hover { border-color: #cfe0ff; background: #fff; }
-.common-ico { width: 34px; height: 34px; border-radius: 10px; background: #edf3ff; color: #3b74f5; display: inline-flex; align-items: center; justify-content: center; flex: none; }
-.common-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.common-text b { font-size: 13px; color: #2b3b53; }
-.common-text small { font-size: 11px; color: #98a4b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.common-arrow { color: #b4c0d4; flex: none; }
-
-.rank-tools { display: flex; align-items: center; gap: 8px; }
-.rank-tabs { display: flex; gap: 3px; background: #f4f7fc; padding: 3px; border-radius: 8px; }
-.rank-tabs button { border: none; background: transparent; padding: 4px 9px; border-radius: 6px; font-size: 11.5px; color: #5b6b83; cursor: pointer; }
-.rank-tabs button.active { background: #fff; color: #2f6bff; font-weight: 600; }
-.rank-sel { width: 118px; height: 28px; font-size: 12px; }
-.rank-body { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.rank-card { display: flex; gap: 12px; padding: 14px; border-radius: 12px; background: linear-gradient(135deg, #f7faff, #f4f2ff); border: 1px solid #eaeffc; }
-.rank-ico { width: 38px; height: 38px; border-radius: 11px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
-.rank-ico.gold { background: #fff5df; color: #d99a1f; }
-.rank-ico.blue { background: #e9f1ff; color: #3b74f5; }
-.rank-cap { font-size: 11.5px; color: #8b99ad; }
-.rank-group { margin-top: 3px; font-size: 14px; font-weight: 700; color: #1f2d44; }
-.rank-val { margin-top: 4px; font-size: 24px; font-weight: 800; color: #2f6bff; line-height: 1.1; }
-.rank-val small { font-size: 11.5px; font-weight: 500; color: #8b99ad; }
-.rank-from { margin-top: 4px; font-size: 11px; color: #98a4b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rank-empty { padding: 22px 10px; }
 .common-pick { display: flex; flex-direction: column; gap: 8px; }
-.common-pick-item { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid #eef2fa; border-radius: 10px; cursor: pointer; }
-.common-pick-item input { margin-top: 3px; }
+.common-pick-item { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid #eae5d9; border-radius: 10px; cursor: pointer; }
+.common-pick-item input { margin-top: 3px; accent-color: #1657e9; }
 .common-pick-item span { display: flex; flex-direction: column; gap: 2px; }
-.common-pick-item b { font-size: 13px; color: #2b3b53; }
-.common-pick-item small { font-size: 11.5px; color: #98a4b8; }
+.common-pick-item b { font-size: 13px; color: #16181c; }
+.common-pick-item small { font-size: 11.5px; color: #9b978d; }
 
-@media (max-width: 1400px) {
-  .metric-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .quick-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 1280px) {
+  .home-grid { grid-template-columns: minmax(0, 1fr) 320px; gap: 20px; }
 }
-@media (max-width: 1080px) {
-  .two-col { grid-template-columns: 1fr; }
+@media (max-width: 1120px) {
+  .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .home-grid { grid-template-columns: 1fr; }
+  .home-rail { display: grid; grid-template-columns: 1fr 1fr; align-items: start; }
+  .home-rail .rail-card:last-child { grid-column: 1 / -1; }
 }
-@media (max-width: 760px) {
-  .metric-grid, .quick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .common-grid, .rank-body { grid-template-columns: 1fr; }
+@media (max-width: 820px) {
+  .hero-head { flex-direction: column; align-items: flex-start; }
+  .bottom-two { grid-template-columns: 1fr; }
+  .board-row { flex-wrap: wrap; }
+  .task-meta { flex-wrap: wrap; }
+  .home-rail { grid-template-columns: 1fr; }
+  .home-rail .rail-card:last-child { grid-column: auto; }
 }
 </style>

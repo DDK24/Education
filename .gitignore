@@ -1,29 +1,31 @@
-# dependencies
+# 依赖与构建产物
 node_modules/
-
-# build / cache
-web/dist/
 web/node_modules/
+web/dist/
+server/static/
 __pycache__/
 *.pyc
 .pytest_cache/
 .vscode/
 .idea/
 
-# env & secrets
+# 环境变量与密钥（不要提交）
 .env
+.env.*
+!.env.example
 .env.local
 .env.*.local
 
-# local runtime data
-server/data/*.db
-server/data/*.db-journal
+# 本地运行数据（数据库、上传文件、日志、缓存）
+server/data/
+*.db
+*.db-journal
+*.log
 server/data/uploads/
 server/data/logs/
 server/data/tts_cache/
-*.log
+
+# 系统与临时文件
 .DS_Store
 Thumbs.db
-
-# local screenshots / temp
 .screenshots/

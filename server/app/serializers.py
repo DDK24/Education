@@ -6,7 +6,16 @@ from typing import Any
 from .models import DialogTurn, Evaluation, PracticeSession, Role, Script, Task
 
 MODE_LABELS = {"realtime": "实时语音", "sentence": "一句话语音", "text": "文本"}
-DEFAULT_ADVANCED = {"followupStrategy": "moderate", "roleMemory": True, "maxDurationMin": 30}
+DEFAULT_ADVANCED = {
+    "followupStrategy": "moderate",
+    "roleMemory": True,
+    "maxDurationMin": 30,
+    "speechRate": "normal",
+    "allowInterrupt": True,
+    "autoEvaluate": True,
+    "keepRecording": True,
+    "autoFollowup": False,
+}
 
 
 def mode_label(mode: str) -> str:
@@ -95,6 +104,9 @@ def turn_to_dict(t: DialogTurn) -> dict[str, Any]:
     }
     if t.interrupted:
         d["interrupted"] = True
+    audio_url = getattr(t, "audio_url", "") or ""
+    if audio_url:
+        d["audioUrl"] = audio_url
     return d
 
 

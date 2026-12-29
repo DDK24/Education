@@ -101,6 +101,7 @@ class StartSessionRequest(_Flexible):
 
 class TurnRequest(_Flexible):
     text: str = ""
+    audioUrl: str = ""
 
 
 class FeedbackRequest(_Flexible):
@@ -125,6 +126,7 @@ class AssistantRequest(_Flexible):
 class LoginRequest(_Flexible):
     username: str = ""
     password: str = ""
+    portal: str = ""
 
 
 # ----------------------------- 分组 ----------------------------- #
@@ -202,3 +204,18 @@ class SopTestRequest(_Flexible):
 
 class SopAnswerRequest(_Flexible):
     text: str = ""
+
+
+# ----------------------------- 智能运营 · 学习推送 ----------------------------- #
+class PushPayload(_Flexible):
+    title: str | None = None
+    schedule: str | None = None
+    targetOrg: str | None = None
+    targetTeam: str | None = None
+    target: str | None = None
+    channels: list[str] | str | None = None
+    reach: int | None = None
+    opened: int | None = None
+    status: str | None = None
+    content: str | None = None
+    taskId: int | None = None

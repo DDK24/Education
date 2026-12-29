@@ -1,1 +1,0 @@
-import{k as i,z as a,s as p,x as l}from"./index-ButQtodD.js";function h(r,n,c){const u=p(),f=l(),s=e=>n.includes(e)?e:c,t=i(s(u.query[r]));return a(t,e=>{u.query[r]!==e&&f.replace({path:u.path,query:{...u.query,[r]:e}})}),a(()=>u.query[r],e=>{const o=s(e);o!==t.value&&(t.value=o)}),t}export{h as u};

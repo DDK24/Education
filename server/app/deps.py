@@ -49,14 +49,34 @@ def is_teacher(user: User | None) -> bool:
     return bool(user and user.role in TEACHER_ROLES)
 
 
+def role_label(role: str) -> str:
+    if role == "admin":
+        return "教学管理员"
+    if role == "teacher":
+        return "培训师"
+    return "学员"
+
+
+def _clean_name(name: str) -> str:
+    raw = (name or "").strip()
+    if " [" in raw and raw.endswith("]"):
+        return raw.split(" [", 1)[0].strip() or raw
+    return raw
+
+
 def user_to_dict(user: User) -> dict:
     return {
         "id": user.id,
-        "name": user.name,
+        "name": _clean_name(user.name),
         "username": user.username or "",
         "role": user.role,
+        "roleLabel": role_label(user.role),
         "type": user.type,
         "group": user.group_name or "未分组",
+        "phone": getattr(user, "phone", "") or "",
+        "department": getattr(user, "department", "") or "",
+        "active": bool(getattr(user, "is_active", True)),
+        "joinedAt": user.joined_at or "",
     }
 
 

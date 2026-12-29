@@ -63,6 +63,26 @@ def _looks_like_image(data: bytes) -> bool:
     return False
 
 
+@router.post("/uploads/audio")
+async def upload_audio_clip(
+    file: UploadFile = File(...), _user: User = Depends(get_current_user)
+) -> dict:
+    """上传语音片段（学员文字消息的 TTS 音频 / 语音转写原始音频），返回可回放地址。"""
+    filename = file.filename or "clip.mp3"
+    ext = Path(filename).suffix.lower()
+    if ext not in ALLOWED_AUDIO_EXTS:
+        raise ApiError("音频格式仅支持 webm / ogg / wav / mp3 / m4a")
+    data = await file.read()
+    if not data:
+        raise ApiError("音频内容为空")
+    if len(data) > MAX_AUDIO_SIZE:
+        raise ApiError("音频不能超过 30MB")
+    stored = f"clip_{uuid.uuid4().hex}{ext}"
+    AUDIO_DIR.mkdir(parents=True, exist_ok=True)
+    (AUDIO_DIR / stored).write_bytes(data)
+    return {"url": f"/api/files/audio/{stored}", "key": stored, "size": len(data)}
+
+
 @router.post("/sessions/{session_id}/recording")
 async def upload_recording(
     session_id: str,

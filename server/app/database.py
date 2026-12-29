@@ -60,11 +60,24 @@ def ensure_light_migrations() -> None:
             conn.execute(text("ALTER TABLE users ADD COLUMN role VARCHAR(20) DEFAULT 'student'"))
         if "group_name" not in user_cols:
             conn.execute(text("ALTER TABLE users ADD COLUMN group_name VARCHAR(60) DEFAULT '未分组'"))
+        if "phone" not in user_cols:
+            conn.execute(text("ALTER TABLE users ADD COLUMN phone VARCHAR(30) DEFAULT ''"))
+        if "department" not in user_cols:
+            conn.execute(text("ALTER TABLE users ADD COLUMN department VARCHAR(120) DEFAULT ''"))
+        if "is_active" not in user_cols:
+            conn.execute(text("ALTER TABLE users ADD COLUMN is_active BOOLEAN DEFAULT 1"))
     if "scripts" in insp.get_table_names():
         script_cols = {c["name"] for c in insp.get_columns("scripts")}
         with engine.begin() as conn:
             if "advanced" not in script_cols:
                 conn.execute(text("ALTER TABLE scripts ADD COLUMN advanced JSON DEFAULT '{}'"))
+
+    # 学员语音消息保留原始录音地址，用于消息后回放
+    if "dialog_turns" in insp.get_table_names():
+        turn_cols = {c["name"] for c in insp.get_columns("dialog_turns")}
+        with engine.begin() as conn:
+            if "audio_url" not in turn_cols:
+                conn.execute(text("ALTER TABLE dialog_turns ADD COLUMN audio_url VARCHAR(300) DEFAULT ''"))
 
     # 第三批：任务自动推送、SOP 随机出题计划
     if "tasks" in insp.get_table_names():

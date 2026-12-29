@@ -155,9 +155,10 @@ export async function streamTurn(
   sessionId: string,
   text: string,
   onDelta: (delta: string) => void,
+  audioUrl?: string,
 ): Promise<StreamTurnResult> {
   if (MODE !== 'http') {
-    const res = await mockRequest<StreamTurnResult>('POST', `/api/sessions/${sessionId}/turns`, { text })
+    const res = await mockRequest<StreamTurnResult>('POST', `/api/sessions/${sessionId}/turns`, { text, audioUrl: audioUrl || '' })
     if (res?.reply?.text) onDelta(res.reply.text)
     return res
   }
@@ -165,7 +166,7 @@ export async function streamTurn(
   const res = await fetch(`${BASE}${path}`, {
     method: 'POST',
     headers: authHeaders({ 'Content-Type': 'application/json', Accept: 'text/event-stream' }),
-    body: JSON.stringify({ text }),
+    body: JSON.stringify({ text, audioUrl: audioUrl || '' }),
   })
   if (!res.ok || !res.body) {
     const msg = await readError(res, `发送失败（${res.status}）`)

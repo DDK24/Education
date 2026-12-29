@@ -1,7 +1,7 @@
 """数据中心接口（教学端）：总览统计、学员画像。"""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from ..database import get_db
@@ -12,8 +12,8 @@ router = APIRouter(prefix="/api/analytics", tags=["数据中心"], dependencies=
 
 
 @router.get("/overview")
-def analytics_overview(db: Session = Depends(get_db)) -> dict:
-    return analytics_service.overview(db)
+def analytics_overview(range_key: str = Query("", alias="range"), db: Session = Depends(get_db)) -> dict:
+    return analytics_service.overview(db, range_key)
 
 
 @router.get("/students/{user_id}")

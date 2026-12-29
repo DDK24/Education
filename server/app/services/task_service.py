@@ -238,8 +238,12 @@ def task_visible_to(task: Task, user: Any = None) -> bool:
                 return True
         except (TypeError, ValueError):
             pass
-        if item.get("type") == "机构" and str(item.get("name") or "") == group:
-            return True
+        if item.get("type") in ("机构", "团队", "分组"):
+            target = str(item.get("name") or "").strip()
+            dept = str(getattr(user, "department", "") or "")
+            dept_team = dept.split("/")[-1].strip() if dept else ""
+            if target and target in (group, dept_team, dept):
+                return True
     return False
 
 

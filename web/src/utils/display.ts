@@ -60,10 +60,10 @@ export function statusClass(status?: string): string {
 }
 
 export function statusColor(status?: string): string {
-  if (status === '进行中') return '#16a15d'
-  if (status === '已暂停') return '#e08a24'
-  if (status === '未开始') return '#2f6bff'
-  return '#8b98ad'
+  if (status === '进行中') return '#0e8a76'
+  if (status === '已暂停') return '#b97413'
+  if (status === '未开始') return '#1657e9'
+  return '#9b978d'
 }
 
 export function fmtDateTime(s?: string): string {

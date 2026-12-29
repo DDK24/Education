@@ -26,6 +26,13 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> dict:
     if user is None or user.role == "org" or not verify_password(password, user.password_hash):
         audit_service.log(db, None, "登录失败", username, "账号或密码错误")
         raise ApiError("账号或密码错误", 401)
+    if not bool(getattr(user, "is_active", True)):
+        raise ApiError("账号已停用，请联系管理员", 403)
+    portal = (payload.portal or "").strip().lower()
+    if portal in ("teacher", "admin") and user.role not in ("teacher", "admin"):
+        raise ApiError("该账号是学员账号，请切换到「学员端」登录", 403)
+    if portal == "student" and user.role != "student":
+        raise ApiError("该账号是教学端账号，请切换到「教学端」登录", 403)
     token = create_token(user.id, user.username or username, user.role)
     audit_service.log(db, user, "登录成功", "教学端" if user.role in ("teacher", "admin") else "学员端", "")
     return {"token": token, "user": user_to_dict(user)}

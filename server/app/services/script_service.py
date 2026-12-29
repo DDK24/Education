@@ -156,6 +156,14 @@ def update_script(db: Session, script_id: int, data: dict[str, Any]) -> dict[str
         merged["followupStrategy"] = strategy
         merged["roleMemory"] = bool(merged.get("roleMemory", True))
         merged["maxDurationMin"] = max(0, min(240, max_duration))
+        speech_rate = str(merged.get("speechRate") or "normal")
+        if speech_rate not in ("slow", "normal", "fast"):
+            speech_rate = "normal"
+        merged["speechRate"] = speech_rate
+        merged["allowInterrupt"] = bool(merged.get("allowInterrupt", True))
+        merged["autoEvaluate"] = bool(merged.get("autoEvaluate", True))
+        merged["keepRecording"] = bool(merged.get("keepRecording", True))
+        merged["autoFollowup"] = bool(merged.get("autoFollowup", False))
         script.advanced = merged
     if data.get("roleIds") is not None:
         _replace_roles(db, script.id, [int(x) for x in data["roleIds"]])

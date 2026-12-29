@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ChevronLeft, ChevronRight, FileText, Play, Search, ClipboardCheck } from 'lucide-vue-next'
+import { ChevronLeft, ChevronRight, Search } from 'lucide-vue-next'
 import { api } from '@/api'
 import type { StudentTaskItem } from '@/api/types'
 import { toast } from '@/composables/feedback'
-import { agentBadge, modeLabel, statusClass } from '@/utils/display'
+import { modeLabel } from '@/utils/display'
 
 const route = useRoute()
 const router = useRouter()
@@ -13,7 +13,8 @@ const router = useRouter()
 const loading = ref(true)
 const tasks = ref<StudentTaskItem[]>([])
 const keyword = ref(String(route.query.keyword || ''))
-const statusFilter = ref<'all' | 'todo' | 'done'>(['all', 'todo', 'done'].includes(String(route.query.status)) ? (route.query.status as any) : 'all')
+const appliedKeyword = ref(keyword.value)
+const statusFilter = ref<'all' | 'ongoing' | 'done'>(['all', 'ongoing', 'done'].includes(String(route.query.status)) ? (route.query.status as any) : 'all')
 const page = ref(Math.max(1, Number(route.query.page) || 1))
 const PAGE_SIZE = 8
 
@@ -21,31 +22,41 @@ function syncQuery() {
   router.replace({
     path: route.path,
     query: {
-      ...(keyword.value ? { keyword: keyword.value } : {}),
+      ...(appliedKeyword.value ? { keyword: appliedKeyword.value } : {}),
       ...(statusFilter.value !== 'all' ? { status: statusFilter.value } : {}),
       ...(page.value > 1 ? { page: String(page.value) } : {}),
     },
   })
 }
 
-watch([keyword, statusFilter], () => {
+watch([statusFilter], () => {
   page.value = 1
   syncQuery()
 })
 watch(page, syncQuery)
-watch(
-  () => route.query.keyword,
-  (v) => {
-    if (String(v || '') !== keyword.value) keyword.value = String(v || '')
+
+function doSearch() {
+  appliedKeyword.value = keyword.value.trim()
+  page.value = 1
+  syncQuery()
+}
+
+const counts = computed(() => {
+  const kw = appliedKeyword.value.toLowerCase()
+  const base = tasks.value.filter((t) => !kw || `${t.name} ${t.desc || ''} ${t.group || ''}`.toLowerCase().includes(kw))
+  return {
+    all: base.length,
+    ongoing: base.filter((t) => t.status === '进行中').length,
+    done: base.filter((t) => t.progress?.requirementStatus === '已通过').length,
   }
-)
+})
 
 const filtered = computed(() => {
-  const kw = keyword.value.trim().toLowerCase()
+  const kw = appliedKeyword.value.toLowerCase()
   return tasks.value.filter((t) => {
     if (kw && !`${t.name} ${t.desc || ''} ${t.group || ''}`.toLowerCase().includes(kw)) return false
     const passed = t.progress?.requirementStatus === '已通过'
-    if (statusFilter.value === 'todo' && passed) return false
+    if (statusFilter.value === 'ongoing' && t.status !== '进行中') return false
     if (statusFilter.value === 'done' && !passed) return false
     return true
   })
@@ -55,6 +66,20 @@ const paged = computed(() => filtered.value.slice((page.value - 1) * PAGE_SIZE, 
 watch(totalPages, (n) => {
   if (page.value > n) page.value = n
 })
+
+const covers = [
+  { bg: '#1657e9' },
+  { bg: '#0e8a76' },
+  { bg: '#b97413' },
+  { bg: '#6b4fd8' },
+]
+function coverStyle(i: number) {
+  return { background: covers[i % covers.length].bg }
+}
+function coverTitle(t: StudentTaskItem) {
+  const name = t.name || '实战对练'
+  return name.length > 8 ? name.slice(2) : name
+}
 
 async function load() {
   loading.value = true
@@ -71,11 +96,6 @@ function goPrepare(t: StudentTaskItem) {
   router.push(`/student/tasks/${t.id}`)
 }
 
-function goAnalysis(t: StudentTaskItem) {
-  if (!t.lastSessionId) return
-  router.push({ path: `/student/report/${t.lastSessionId}`, query: { tab: 'utterance' } })
-}
-
 onMounted(load)
 </script>
 
@@ -84,79 +104,79 @@ onMounted(load)
     <div class="page-head">
       <div>
         <h1 class="page-title">大模型陪练</h1>
-        <p class="page-sub">选择一个进行中的任务开始对练，完成后可查看回答解析</p>
+        <p class="page-sub">把每一次练习当作真实通话：选一个任务，读懂要求，然后开始。</p>
       </div>
-      <div class="head-tools">
+      <div class="page-actions">
+        <button class="btn btn-outline" :disabled="loading" @click="load">刷新</button>
+        <button class="btn btn-primary" @click="router.push('/student/reports')">查看练习记录</button>
+      </div>
+    </div>
+
+    <div class="toolbar">
+      <div class="fig-tabs">
+        <button class="fig-tab" :class="{ active: statusFilter === 'all' }" @click="statusFilter = 'all'">
+          全部任务 <b>{{ counts.all }}</b>
+        </button>
+        <button class="fig-tab" :class="{ active: statusFilter === 'ongoing' }" @click="statusFilter = 'ongoing'">
+          进行中 <b>{{ counts.ongoing }}</b>
+        </button>
+        <button class="fig-tab" :class="{ active: statusFilter === 'done' }" @click="statusFilter = 'done'">
+          已完成 <b>{{ counts.done }}</b>
+        </button>
+      </div>
+      <div class="toolbar-right">
         <div class="search-box">
-          <Search :size="15" class="search-ico" />
-          <input v-model="keyword" class="ipt search-ipt" placeholder="搜索任务名称 / 分组" />
+          <Search :size="14" />
+          <input v-model="keyword" placeholder="搜索任务名称或描述" @keyup.enter="doSearch" />
         </div>
-        <div class="seg-tabs">
-          <button class="seg" :class="{ active: statusFilter === 'all' }" @click="statusFilter = 'all'">全部</button>
-          <button class="seg" :class="{ active: statusFilter === 'todo' }" @click="statusFilter = 'todo'">待完成</button>
-          <button class="seg" :class="{ active: statusFilter === 'done' }" @click="statusFilter = 'done'">已完成</button>
-        </div>
+        <button class="btn btn-outline search-btn" @click="doSearch">查询</button>
       </div>
     </div>
 
     <div v-if="loading" class="task-grid">
-      <div v-for="i in 4" :key="i" class="card sk-card"></div>
+      <div v-for="i in 2" :key="i" class="card sk-card"></div>
     </div>
 
     <div v-else-if="paged.length" class="task-grid">
-      <div v-for="t in paged" :key="t.id" class="card task-card" @click="goPrepare(t)">
-        <div class="tc-top">
-          <span class="tc-ico" :class="agentBadge(t.agentKey, t.agentCategory, t.agentName).tone">
-            {{ agentBadge(t.agentKey, t.agentCategory, t.agentName).char }}
-          </span>
-          <div class="tc-head-main">
-            <div class="tc-name">{{ t.name }}</div>
-            <div class="tc-tags">
-              <span class="tag blue">{{ modeLabel(t.mode) }}</span>
-              <span class="tag gray">{{ t.group || '未分组' }}</span>
-              <span class="tag" :class="statusClass(t.status)">{{ t.status }}</span>
+      <div v-for="(t, i) in paged" :key="t.id" class="task-card" @click="goPrepare(t)">
+        <div class="tc-cover" :style="coverStyle(i)">
+          <div class="tc-cover-title">{{ coverTitle(t) }}</div>
+          <div class="tc-cover-sub">{{ modeLabel(t.mode) }} · 实战对练</div>
+        </div>
+        <div class="tc-body">
+          <div class="tc-name">{{ t.name }}</div>
+          <p class="tc-desc">{{ t.desc || t.background || '暂无任务说明' }}</p>
+          <div class="tc-tags">
+            <span class="tag blue">{{ modeLabel(t.mode) }}</span>
+            <span class="tag gray">{{ t.practicedCount ?? 0 }} 人练过</span>
+          </div>
+          <div class="tc-progress">
+            <div class="tc-progress-row">
+              <div class="tc-progress-label">
+                我的进度
+                <b>{{ t.progress?.completedTimes || 0 }} / {{ t.requiredTimes }} 次</b>
+              </div>
+              <button class="link" @click.stop="goPrepare(t)">开始对练 →</button>
+            </div>
+            <div class="tc-bar">
+              <i
+                :class="{ done: t.progress?.requirementStatus === '已通过' }"
+                :style="{ width: Math.min(100, ((t.progress?.completedTimes || 0) / Math.max(1, t.requiredTimes)) * 100) + '%' }"
+              ></i>
             </div>
           </div>
-        </div>
-        <p class="tc-desc">{{ t.desc || t.background || '暂无任务说明' }}</p>
-        <div class="tc-progress">
-          <div class="tc-progress-info">
-            <span>练习进度</span>
-            <b>{{ t.progress?.completedTimes || 0 }} / {{ t.requiredTimes }} 次</b>
-          </div>
-          <div class="tc-bar">
-            <i :style="{ width: Math.min(100, ((t.progress?.completedTimes || 0) / Math.max(1, t.requiredTimes)) * 100) + '%' }"></i>
-          </div>
-          <div class="tc-progress-foot">
-            <span>要求：{{ t.requiredTimes }} 次 · 通关分 {{ t.passScore }}</span>
-            <span class="tag" :class="t.progress?.requirementStatus === '已通过' ? 'green' : 'orange'">
-              {{ t.progress?.requirementStatus || '待完成' }}
-            </span>
-          </div>
-        </div>
-        <div class="tc-actions" @click.stop>
-          <button class="btn btn-primary tc-btn" @click="goPrepare(t)"><Play :size="14" /> 去练习</button>
-          <button
-            class="btn btn-soft tc-btn"
-            :disabled="!t.lastSessionId"
-            :title="t.lastSessionId ? '查看最近一次练习的回答解析' : '还没有练习记录，先去练习一次吧'"
-            @click="goAnalysis(t)"
-          >
-            <FileText :size="14" /> 回答解析
-          </button>
-        </div>
-        <div v-if="t.lastSessionId" class="tc-last">
-          <ClipboardCheck :size="13" /> 最近一次：{{ t.lastScore }} 分 · {{ t.lastPassResult === 'passed' ? '已通关' : '未通关' }}
         </div>
       </div>
     </div>
 
-    <div v-else class="card empty-wrap">
+    <div v-else class="empty-wrap">
       <div class="empty">
         <div class="empty-ico"><Search :size="24" /></div>
         <p>{{ tasks.length ? '没有符合筛选条件的任务' : '暂无可练习的任务，请等待老师发布' }}</p>
       </div>
     </div>
+
+    <div class="task-foot">共 {{ filtered.length }} 个任务 · 点击任务卡片或「开始对练」进入准备页</div>
 
     <div v-if="!loading && filtered.length > PAGE_SIZE" class="pagination">
       <span class="pg-total">共 {{ filtered.length }} 条</span>
@@ -168,48 +188,89 @@ onMounted(load)
 </template>
 
 <style scoped>
-.stasks { display: flex; flex-direction: column; gap: 16px; }
-.page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
-.page-title { font-size: 21px; font-weight: 800; color: #1b2a44; margin: 0; }
-.page-sub { margin: 5px 0 0; font-size: 12.5px; color: #8b99ad; }
-.head-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.search-box { position: relative; }
-.search-ico { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: #98a4b8; }
-.search-ipt { width: 220px; height: 34px; padding-left: 32px; font-size: 12.5px; }
+.stasks { display: flex; flex-direction: column; }
 
-.task-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-.task-card { padding: 16px; cursor: pointer; transition: all 0.16s; display: flex; flex-direction: column; gap: 11px; }
-.task-card:hover { border-color: #cfe0ff; box-shadow: 0 12px 28px rgba(60, 100, 200, 0.1); transform: translateY(-1px); }
-.tc-top { display: flex; gap: 12px; align-items: flex-start; }
-.tc-ico { width: 44px; height: 44px; border-radius: 13px; display: inline-flex; align-items: center; justify-content: center; font-size: 18px; font-weight: 800; flex: none; }
-.tc-ico.blue { background: #edf3ff; color: #3b74f5; }
-.tc-ico.orange { background: #fff4e6; color: #d98a24; }
-.tc-ico.green { background: #e9f9f0; color: #1f9d61; }
-.tc-ico.purple { background: #f2efff; color: #7c63f0; }
-.tc-ico.red { background: #fff0ee; color: #e0573f; }
-.tc-head-main { min-width: 0; }
-.tc-name { font-size: 15.5px; font-weight: 700; color: #1b2a44; }
-.tc-tags { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 5px; }
-.tc-desc { margin: 0; font-size: 12.5px; color: #6b7c93; line-height: 1.7; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 42px; }
-.tc-progress { background: #fafcff; border: 1px solid #eef2fa; border-radius: 10px; padding: 10px 12px; }
-.tc-progress-info { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: #7b8aa0; }
-.tc-progress-info b { color: #2b3b53; font-size: 12.5px; }
-.tc-bar { margin-top: 7px; height: 7px; border-radius: 999px; background: #eef2f9; overflow: hidden; }
-.tc-bar i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #6aa0ff, #2f6bff); }
-.tc-progress-foot { margin-top: 8px; display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; color: #98a4b8; }
-.tc-actions { display: flex; gap: 8px; }
-.tc-btn { flex: 1; height: 36px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: 13px; }
-.tc-last { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: #8b99ad; }
-.empty-wrap { padding: 30px; }
-.sk-card { height: 230px; border-radius: 14px; background: linear-gradient(90deg, #eef2f8 25%, #f7f9fc 37%, #eef2f8 63%); background-size: 400% 100%; animation: sk 1.2s ease infinite; }
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+.fig-tab b { font-weight: 700; font-size: 11.5px; color: #9b978d; }
+.fig-tab.active b { color: #1657e9; }
+.toolbar-right { display: flex; align-items: center; gap: 8px; }
+.search-box {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  width: 220px;
+  padding: 0 12px;
+  background: #fffdf9;
+  border: 1px solid #e1dbcb;
+  border-radius: 10px;
+  color: #9b978d;
+}
+.search-box:focus-within { border-color: #1657e9; }
+.search-box input { flex: 1; border: none; outline: none; background: transparent; font-size: 12.5px; color: #16181c; min-width: 0; }
+.search-box input::placeholder { color: #9b978d; }
+.search-btn { height: 36px; padding: 0 18px; }
+
+.task-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+.task-card {
+  background: #fffdf9;
+  border: 1px solid #e1dbcb;
+  border-radius: 16px;
+  padding: 16px;
+  cursor: pointer;
+  transition: all 0.16s;
+}
+.task-card:hover { box-shadow: 0 12px 30px rgba(23, 23, 28, 0.09); transform: translateY(-1px); }
+.tc-cover {
+  height: 118px;
+  border-radius: 12px;
+  padding: 26px 20px 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.tc-cover-title {
+  font-family: var(--font-serif);
+  font-size: 26px;
+  font-weight: 700;
+  color: #fff;
+  line-height: 1.22;
+}
+.tc-cover-sub { font-size: 11px; color: rgba(255, 255, 255, 0.86); }
+.tc-body { padding: 20px 4px 2px; }
+.tc-name { font-size: 17px; font-weight: 700; color: #16181c; line-height: 1.5; }
+.tc-desc {
+  margin: 5px 0 0;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: #77736a;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  min-height: 41px;
+}
+.tc-tags { margin-top: 14px; display: flex; align-items: center; gap: 8px; }
+.tc-progress { margin-top: 24px; padding-top: 16px; border-top: 1px solid #eae5d9; }
+.tc-progress-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.tc-progress-label { font-size: 11.5px; color: #77736a; display: flex; align-items: baseline; gap: 8px; }
+.tc-progress-label b { font-family: var(--font-serif); font-size: 14px; font-weight: 700; color: #16181c; }
+.tc-bar { margin-top: 12px; height: 6px; border-radius: 3px; background: #eae5d9; overflow: hidden; }
+.tc-bar i { display: block; height: 100%; border-radius: 3px; background: #1657e9; transition: width 0.3s; }
+.tc-bar i.done { background: #0e8a76; }
+.task-foot { margin-top: 18px; font-size: 12px; color: #9b978d; }
+.sk-card { height: 372px; border-radius: 16px; background: linear-gradient(90deg, #efeae0 25%, #faf8f3 37%, #efeae0 63%); background-size: 400% 100%; animation: sk 1.2s ease infinite; }
 @keyframes sk { 0% { background-position: 100% 0; } 100% { background-position: 0 0; } }
-.pagination { display: flex; align-items: center; justify-content: flex-end; gap: 5px; }
-.pg-total { font-size: 12px; color: #8b99ad; margin-right: 4px; }
-.pg-num { min-width: 28px; height: 28px; border-radius: 7px; border: 1px solid #e8edf6; background: #fff; color: #55657c; font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
-.pg-num.active { background: #2f6bff; color: #fff; border-color: #2f6bff; }
-.pg-num.disabled { opacity: 0.45; cursor: not-allowed; }
 
-@media (max-width: 900px) {
+@media (max-width: 980px) {
   .task-grid { grid-template-columns: 1fr; }
+  .search-box { width: 170px; }
 }
 </style>

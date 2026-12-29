@@ -49,6 +49,11 @@ export interface ScriptAdvanced {
   followupStrategy: 'moderate' | 'active' | 'conservative'
   roleMemory: boolean
   maxDurationMin: number
+  speechRate?: 'slow' | 'normal' | 'fast'
+  allowInterrupt?: boolean
+  autoEvaluate?: boolean
+  keepRecording?: boolean
+  autoFollowup?: boolean
 }
 
 export interface Script {
@@ -130,6 +135,7 @@ export interface Turn {
   text: string
   at: number
   interrupted?: boolean
+  audioUrl?: string
 }
 
 export interface NodeEval {
@@ -339,6 +345,10 @@ export interface AuthUser {
   role: 'teacher' | 'admin' | 'student' | 'org'
   type: string
   group: string
+  roleLabel?: string
+  phone?: string
+  department?: string
+  active?: boolean
 }
 
 export interface DemoAccounts {
@@ -558,7 +568,87 @@ export interface SopSessionDetail {
   summary?: { passed: boolean; comment: string; radar: DimScore[] }
 }
 
+/* ======================= 智能运营 · 学习推送 ======================= */
+export interface PushCampaign {
+  id: number
+  title: string
+  schedule: string
+  targetOrg: string
+  targetTeam: string
+  channels: string[]
+  channelText: string
+  reach: number
+  opened: number
+  openRate: number
+  status: '进行中' | '已结束'
+  content: string
+  taskId?: number | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface PushPayload {
+  title?: string
+  schedule?: string
+  targetOrg?: string
+  targetTeam?: string
+  target?: string
+  channels?: string[] | string
+  status?: '进行中' | '已结束'
+  content?: string
+  taskId?: number | null
+  reach?: number
+  opened?: number
+}
+
 /* ======================= 数据中心 ======================= */
+export interface AnalyticsSummary {
+  totalSessions: number
+  sessionComparePct: number | null
+  participants: number
+  studentTotal: number
+  coverageRate: number
+  avgScore: number
+  passScore: number
+  passGap: number
+  passRate: number
+  totalHours: number
+}
+
+export interface AnalyticsTrendPoint {
+  label: string
+  value: number
+}
+
+export interface AnalyticsTaskCompletionItem {
+  key: string
+  taskId?: number
+  name: string
+  learners: number
+  avgScore: number
+  percent: number
+  tone: 'blue' | 'green' | 'orange' | 'purple'
+}
+
+export interface AnalyticsTaskDetail {
+  taskId: number
+  taskName: string
+  mode: string
+  modeLabel: string
+  learners: number
+  avgScore: number
+  maxScore: number
+  passRate: number
+  avgDurationSec: number
+}
+
+export interface AnalyticsTeamRank {
+  team: string
+  avgScore: number
+  studentCount: number
+  practiceCount: number
+}
+
 export interface AnalyticsOverview {
   generatedAt: string
   tasks: any[]
@@ -575,6 +665,11 @@ export interface AnalyticsOverview {
     passRate: number
     recent: any[]
   }
+  summary?: AnalyticsSummary
+  trend?: { max: number; points: AnalyticsTrendPoint[] }
+  taskCompletion?: { items: AnalyticsTaskCompletionItem[]; reachRate: number; reachTone?: string }
+  taskDetail?: AnalyticsTaskDetail[]
+  teamRanking?: AnalyticsTeamRank[]
 }
 
 export interface StudentProfile {
@@ -620,7 +715,35 @@ export interface OrgUserItem {
   name: string
   username: string
   role: string
+  roleLabel?: string
   type: string
   group: string
   joinedAt: string
+  phone?: string
+  department?: string
+  org?: string
+  status?: string
+  active?: boolean
+}
+
+export interface OrgDepartment {
+  name: string
+  count: number
+  teams: { name: string; count: number }[]
+}
+
+export interface RolePermissionItem {
+  key: string
+  label: string
+  desc: string
+  count: number
+  permissions: string[]
+}
+
+export interface ScoringRules {
+  passScore: number
+  requiredTimes: number
+  maxDurationMin: number
+  autoEvaluate: boolean
+  autoBlock: boolean
 }

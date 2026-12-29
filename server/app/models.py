@@ -21,6 +21,7 @@
   knowledge_assets 知识库资产（素材库 / 试题库 / 案例库）
   sop_scripts      SOP 流程剧本（节点 / 分支跳转 / 评分规则）
   sop_sessions     SOP 对练会话（得分 / 步骤日志 / 回看）
+  push_campaigns   智能运营 · 学习推送（对象 / 通道 / 触达与打开 / 状态）
 """
 from __future__ import annotations
 
@@ -57,6 +58,16 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(200), default="")
     role: Mapped[str] = mapped_column(String(20), default="student")  # teacher / admin / student
     group_name: Mapped[str] = mapped_column(String(60), default="未分组")
+    phone: Mapped[str] = mapped_column(String(30), default="")
+    department: Mapped[str] = mapped_column(String(120), default="")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class AppSetting(Base):
+    __tablename__ = "app_settings"
+
+    key: Mapped[str] = mapped_column(String(80), primary_key=True)
+    value: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
 class Role(Base):
@@ -174,6 +185,7 @@ class DialogTurn(Base):
     text: Mapped[str] = mapped_column(Text)
     at: Mapped[int] = mapped_column(BigInteger, default=0)
     interrupted: Mapped[bool] = mapped_column(Boolean, default=False)
+    audio_url: Mapped[str] = mapped_column(String(300), default="")
 
 
 class Evaluation(Base):
@@ -374,3 +386,24 @@ class SopSession(Base):
     node_plan: Mapped[list] = mapped_column(JSON, default=list)
     created_at: Mapped[str] = mapped_column(String(32), default=now_str)
     ended_at: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
+
+class PushCampaign(Base):
+    """智能运营 · 学习推送：推送到指定事业部 / 团队，统计触达与打开情况。"""
+
+    __tablename__ = "push_campaigns"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    title: Mapped[str] = mapped_column(String(160))
+    schedule: Mapped[str] = mapped_column(String(80), default="")
+    target_org: Mapped[str] = mapped_column(String(80), default="")
+    target_team: Mapped[str] = mapped_column(String(80), default="")
+    channels: Mapped[list] = mapped_column(JSON, default=list)
+    reach_count: Mapped[int] = mapped_column(Integer, default=0)
+    open_count: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(20), default="进行中")  # 进行中 / 已结束
+    content: Mapped[str] = mapped_column(Text, default="")
+    task_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[str] = mapped_column(String(32), default=now_str)
+    updated_at: Mapped[str] = mapped_column(String(32), default=now_str)

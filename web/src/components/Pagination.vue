@@ -64,7 +64,7 @@ function onJump() {
 .pg-size select {
   appearance: none;
   height: 30px;
-  border: 1px solid #e6ebf4;
+  border: 1px solid #EFEADF;
   border-radius: 6px;
   background: #fff;
   padding: 0 24px 0 10px;
@@ -75,7 +75,7 @@ function onJump() {
 .pg-size-arrow {
   position: absolute;
   right: 7px;
-  color: #9aa6ba;
+  color: #9B978D;
   pointer-events: none;
 }
 </style>

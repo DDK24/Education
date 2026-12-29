@@ -74,13 +74,13 @@ const valuePoints = computed(() => {
   <svg :width="size" :height="size" :viewBox="`0 0 ${size} ${size}`" class="radar-svg">
     <defs>
       <radialGradient id="radarFill" cx="50%" cy="50%" r="55%">
-        <stop offset="0%" stop-color="#a9c8ff" stop-opacity="0.9" />
-        <stop offset="62%" stop-color="#6f9dff" stop-opacity="0.55" />
-        <stop offset="100%" stop-color="#4c7dff" stop-opacity="0.32" />
+        <stop offset="0%" stop-color="#5B8BF0" stop-opacity="0.9" />
+        <stop offset="62%" stop-color="#1657E9" stop-opacity="0.55" />
+        <stop offset="100%" stop-color="#1657E9" stop-opacity="0.32" />
       </radialGradient>
       <linearGradient id="radarStroke" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0" stop-color="#5f97ff" />
-        <stop offset="1" stop-color="#3f6fff" />
+        <stop offset="0" stop-color="#1657E9" />
+        <stop offset="1" stop-color="#1657E9" />
       </linearGradient>
     </defs>
     <polygon
@@ -103,17 +103,17 @@ const valuePoints = computed(() => {
       stroke-width="1.2"
       stroke-opacity="0.7"
     />
-    <circle :cx="cx" :cy="cy" r="3" fill="#fff" stroke="#5c8bff" stroke-width="2" />
+    <circle :cx="cx" :cy="cy" r="3" fill="#fff" stroke="#1657E9" stroke-width="2" />
     <polygon
       v-if="hasValue"
       :points="valuePoly"
-      fill="rgba(47,107,255,0.42)"
+      fill="rgba(22, 87, 233,0.42)"
       stroke="url(#radarStroke)"
       stroke-width="2"
       stroke-linejoin="round"
     />
     <template v-if="hasValue">
-      <circle v-for="(p, i) in valuePoints" :key="'dot' + i" :cx="p.x" :cy="p.y" r="2.6" fill="#2f6bff" stroke="#fff" stroke-width="1.2" />
+      <circle v-for="(p, i) in valuePoints" :key="'dot' + i" :cx="p.x" :cy="p.y" r="2.6" fill="#1657E9" stroke="#fff" stroke-width="1.2" />
     </template>
     <text
       v-for="(lp, i) in labelPoints"
@@ -134,9 +134,9 @@ const valuePoints = computed(() => {
 .radar-svg { display: block; overflow: visible; }
 .radar-label {
   font-size: 12px;
-  fill: #5b6b86;
+  fill: #77736A;
   font-family: inherit;
 }
-.radar-label.strong { font-weight: 600; fill: #33445f; }
-.radar-val { fill: #2f6bff; font-weight: 700; }
+.radar-label.strong { font-weight: 600; fill: #2B2F36; }
+.radar-val { fill: #1657E9; font-weight: 700; }
 </style>

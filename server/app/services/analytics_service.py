@@ -1,6 +1,7 @@
 """数据中心服务：任务/剧本/学员统计、分组 PK、对练记录、学员画像与人才库。"""
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
@@ -10,6 +11,64 @@ from ..errors import ApiError
 from ..models import Evaluation, PracticeSession, Script, SopScript, SopSession, Task, User, now_str
 from ..serializers import mode_label
 from . import task_service
+
+WEEKDAY_LABELS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+TEAM_ORDER = ["理财团队", "保险团队", "门店团队"]
+
+
+def _parse_dt(text: str | None) -> datetime | None:
+    if not text:
+        return None
+    raw = str(text)[:19]
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(raw, fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def _add_months(day: datetime, months: int) -> datetime:
+    total = day.year * 12 + (day.month - 1) + months
+    year, month = divmod(total, 12)
+    return day.replace(year=year, month=month + 1, day=1)
+
+
+def _range_bounds(range_key: str) -> tuple[datetime, datetime, datetime] | None:
+    """统计区间：本周（周一~周日）/ 本月（自然月）/ 本季（自然季度）；其他返回 None（全部）。"""
+    if range_key not in ("week", "month", "quarter"):
+        return None
+    now = datetime.now()
+    day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    if range_key == "week":
+        start = day - timedelta(days=day.weekday())
+        return start, start + timedelta(days=7), start - timedelta(days=7)
+    if range_key == "month":
+        start = day.replace(day=1)
+        return start, _add_months(start, 1), _add_months(start, -1)
+    q_month = ((now.month - 1) // 3) * 3 + 1
+    start = day.replace(month=q_month, day=1)
+    return start, _add_months(start, 3), _add_months(start, -3)
+
+
+def _in_period(text: str | None, start: datetime, end: datetime) -> bool:
+    dt = _parse_dt(text)
+    return bool(dt and start <= dt < end)
+
+
+def _team_of_user(user: User | None) -> str:
+    if not user:
+        return "未分组"
+    dept = (getattr(user, "department", "") or "").strip()
+    if dept:
+        parts = [p.strip() for p in dept.replace("/", " / ").split("/") if p.strip()]
+        if parts:
+            return parts[-1]
+    return (user.group_name or "未分组").strip() or "未分组"
+
+
+def _round0(value: float | None) -> int:
+    return int(round(value or 0))
 
 
 def _user_label(u: User | None) -> str:
@@ -36,7 +95,7 @@ def _num(value: float | None, digits: int = 1) -> float:
     return round(float(value), digits)
 
 
-def overview(db: Session) -> dict[str, Any]:
+def overview(db: Session, range_key: str = "") -> dict[str, Any]:
     users = {u.id: u for u in db.scalars(select(User)).all()}
     sessions = list(db.scalars(select(PracticeSession).order_by(PracticeSession.created_at.desc())).all())
     evals = list(db.scalars(select(Evaluation)).all())
@@ -224,6 +283,154 @@ def overview(db: Session) -> dict[str, Any]:
         "recent": sop_recent,
     }
 
+    # ---------------- A14 数据中心：区间指标 / 趋势 / 任务完成 / 任务明细 / 团队排行 ----------------
+    bounds = _range_bounds(range_key)
+    if bounds:
+        start, end, prev_start = bounds
+        cur_sessions = [s for s in sessions if _in_period(s.created_at, start, end)]
+        prev_sessions = [s for s in sessions if _in_period(s.created_at, prev_start, start)]
+    else:
+        cur_sessions = sessions
+        prev_sessions = []
+    cur_evals = [eval_by_session[s.id] for s in cur_sessions if s.id in eval_by_session]
+    cur_scores = [int(e.total_score or 0) for e in cur_evals]
+    avg_score_int = _round0(sum(cur_scores) / len(cur_scores)) if cur_scores else 0
+    pass_score = 60
+    if tasks:
+        pass_score = _round0(sum(int(t.pass_score or 60) for t in tasks) / len(tasks))
+    pass_gap = max(0, pass_score - avg_score_int)
+    pass_rate_int = _round0(sum(1 for e in cur_evals if e.pass_result == "passed") / len(cur_evals) * 100) if cur_evals else 0
+    participant_ids = {int(s.user_id or 0) for s in cur_sessions if int(s.user_id or 0) > 0}
+    participants = len(participant_ids)
+    student_total = len(student_users)
+    coverage_rate = min(100, _round0(participants / student_total * 100)) if student_total else 0
+    total_ms = sum(int(s.elapsed_before_pause or 0) for s in cur_sessions)
+    total_hours = round(total_ms / 3600000, 1)
+    compare_pct = _round0((len(cur_sessions) - len(prev_sessions)) / len(prev_sessions) * 100) if prev_sessions else None
+
+    weekday_counts = [0] * 7
+    for s in cur_sessions:
+        dt = _parse_dt(s.created_at)
+        if dt:
+            weekday_counts[dt.weekday()] += 1
+    trend = {
+        "max": max(weekday_counts) if weekday_counts else 0,
+        "points": [{"label": WEEKDAY_LABELS[i], "value": weekday_counts[i]} for i in range(7)],
+    }
+
+    def _task_metrics(ts: list[PracticeSession]) -> dict[str, Any]:
+        learners = {int(s.user_id or 0) for s in ts if int(s.user_id or 0) > 0}
+        evs = [eval_by_session[s.id] for s in ts if s.id in eval_by_session]
+        scores = [int(e.total_score or 0) for e in evs]
+        durations = [int(s.elapsed_before_pause or 0) for s in ts if int(s.elapsed_before_pause or 0) > 0]
+        return {
+            "learners": len(learners),
+            "evaluationCount": len(evs),
+            "avgScore": _round0(sum(scores) / len(scores)) if scores else 0,
+            "maxScore": max(scores) if scores else 0,
+            "passRate": _round0(sum(1 for e in evs if e.pass_result == "passed") / len(evs) * 100) if evs else 0,
+            "avgDurationSec": _round0(sum(durations) / len(durations) / 1000) if durations else 0,
+        }
+
+    task_completion_items: list[dict[str, Any]] = []
+    task_detail: list[dict[str, Any]] = []
+    completion_tones = ["blue", "green", "purple"]
+    for idx, t in enumerate(tasks):
+        ts = [s for s in cur_sessions if s.task_id == t.id]
+        if not ts:
+            continue
+        m = _task_metrics(ts)
+        task_completion_items.append(
+            {
+                "key": f"task-{t.id}",
+                "taskId": t.id,
+                "name": t.name,
+                "learners": m["learners"],
+                "avgScore": m["avgScore"],
+                "percent": min(100, _round0(m["learners"] / student_total * 100)) if student_total else 0,
+                "tone": completion_tones[idx % len(completion_tones)],
+            }
+        )
+        task_detail.append(
+            {
+                "taskId": t.id,
+                "taskName": t.name,
+                "mode": t.mode,
+                "modeLabel": mode_label(t.mode),
+                "learners": m["learners"],
+                "avgScore": m["avgScore"],
+                "maxScore": m["maxScore"],
+                "passRate": m["passRate"],
+                "avgDurationSec": m["avgDurationSec"],
+            }
+        )
+
+    reach_ok = 0
+    for e in cur_evals:
+        payload = e.payload or {}
+        try:
+            done = int(payload.get("completedTimes") or 0)
+            need = int(payload.get("requiredTimes") or 0)
+        except (TypeError, ValueError):
+            done, need = 0, 0
+        if payload.get("requirementStatus") == "已通过" or (need > 0 and done >= need):
+            reach_ok += 1
+    reach_rate = _round0(reach_ok / len(cur_evals) * 100) if cur_evals else 0
+    task_completion = {
+        "items": task_completion_items,
+        "reachRate": reach_rate,
+        "reachTone": "orange",
+    }
+
+    team_map: dict[str, dict[str, Any]] = {}
+
+    def _team_bucket(team: str) -> dict[str, Any]:
+        return team_map.setdefault(
+            team, {"team": team, "studentCount": 0, "practiceCount": 0, "scoreSum": 0, "scored": 0}
+        )
+
+    for u in student_users:
+        _team_bucket(_team_of_user(u))["studentCount"] += 1
+    for s in cur_sessions:
+        u = users.get(int(s.user_id or 0))
+        if not u or u.role != "student":
+            continue
+        bucket = _team_bucket(_team_of_user(u))
+        bucket["practiceCount"] += 1
+        ev = eval_by_session.get(s.id)
+        if ev is not None:
+            bucket["scoreSum"] += int(ev.total_score or 0)
+            bucket["scored"] += 1
+    team_ranking = [
+        {
+            "team": b["team"],
+            "avgScore": _round0(b["scoreSum"] / b["scored"]) if b["scored"] else 0,
+            "studentCount": b["studentCount"],
+            "practiceCount": b["practiceCount"],
+        }
+        for b in team_map.values()
+    ]
+
+    def _team_sort(item: dict[str, Any]) -> tuple:
+        if item["team"] in TEAM_ORDER:
+            return (0, TEAM_ORDER.index(item["team"]), 0, "")
+        return (1, 0, -int(item["avgScore"]), item["team"])
+
+    team_ranking.sort(key=_team_sort)
+
+    summary = {
+        "totalSessions": len(cur_sessions),
+        "sessionComparePct": compare_pct,
+        "participants": participants,
+        "studentTotal": student_total,
+        "coverageRate": coverage_rate,
+        "avgScore": avg_score_int,
+        "passScore": pass_score,
+        "passGap": pass_gap,
+        "passRate": pass_rate_int,
+        "totalHours": total_hours,
+    }
+
     return {
         "generatedAt": now_str(),
         "tasks": task_rows,
@@ -232,6 +439,11 @@ def overview(db: Session) -> dict[str, Any]:
         "groups": groups,
         "records": records,
         "sop": sop,
+        "summary": summary,
+        "trend": trend,
+        "taskCompletion": task_completion,
+        "taskDetail": task_detail,
+        "teamRanking": team_ranking,
     }
 
 

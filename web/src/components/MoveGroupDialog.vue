@@ -80,14 +80,14 @@ async function confirm() {
 
 <style scoped>
 .mg-body { padding: 6px 0 2px; }
-.mg-summary { font-size: 13px; color: #46566e; margin-bottom: 10px; }
+.mg-summary { font-size: 13px; color: #2B2F36; margin-bottom: 10px; }
 .mg-summary b { color: var(--blue); font-size: 15px; }
 .mg-select-wrap { position: relative; }
 .mg-select {
-  width: 100%; height: 40px; border: 1px solid #e3e9f4; border-radius: 10px; padding: 0 34px 0 12px;
-  font-size: 13px; color: #2f4058; background: #f9fbff; appearance: none; outline: none;
+  width: 100%; height: 40px; border: 1px solid #EFEADF; border-radius: 10px; padding: 0 34px 0 12px;
+  font-size: 13px; color: #2B2F36; background: #FAF8F3; appearance: none; outline: none;
 }
 .mg-select:focus { border-color: var(--blue); background: #fff; }
-.mg-arrow { position: absolute; right: 12px; top: 13px; color: #8b9ab2; pointer-events: none; }
-.mg-tip { margin-top: 9px; font-size: 11.5px; color: #93a0b4; line-height: 1.6; }
+.mg-arrow { position: absolute; right: 12px; top: 13px; color: #9B978D; pointer-events: none; }
+.mg-tip { margin-top: 9px; font-size: 11.5px; color: #9B978D; line-height: 1.6; }
 </style>

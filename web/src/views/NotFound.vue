@@ -39,7 +39,7 @@ function goBack() {
   background:
     radial-gradient(720px 420px at 18% 12%, rgba(125, 166, 255, 0.24), transparent 62%),
     radial-gradient(680px 420px at 86% 86%, rgba(178, 155, 255, 0.22), transparent 62%),
-    linear-gradient(135deg, #f1f5ff, #f7f8ff 55%, #f2f1ff);
+    linear-gradient(135deg, #FAF8F3, #FAF8F3 55%, #FAF8F3);
 }
 .nf-card {
   width: min(520px, 100%);
@@ -53,10 +53,10 @@ function goBack() {
 .nf-ico {
   width: 74px; height: 74px; border-radius: 22px; margin: 0 auto;
   display: flex; align-items: center; justify-content: center;
-  background: linear-gradient(140deg, #eaf1ff, #efecff); color: #3b74f5;
+  background: linear-gradient(140deg, #E9EFFF, #E9EFFF); color: #1657E9;
 }
-.nf-code { margin-top: 16px; font-size: 56px; font-weight: 800; letter-spacing: 3px; color: #24364f; line-height: 1; }
-.nf-card h1 { margin-top: 12px; font-size: 20px; font-weight: 700; color: #22324a; }
-.nf-card p { margin: 12px auto 0; max-width: 380px; font-size: 13.5px; line-height: 1.85; color: #7c8ca4; }
+.nf-code { margin-top: 16px; font-size: 56px; font-weight: 800; letter-spacing: 3px; color: #0F42BC; line-height: 1; }
+.nf-card h1 { margin-top: 12px; font-size: 20px; font-weight: 700; color: #0F42BC; }
+.nf-card p { margin: 12px auto 0; max-width: 380px; font-size: 13.5px; line-height: 1.85; color: #77736A; }
 .nf-actions { margin-top: 26px; display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; }
 </style>

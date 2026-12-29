@@ -296,7 +296,7 @@ def interrupt_session(db: Session, session_id: str) -> dict[str, Any]:
     return _session_dict(db, session)
 
 
-def send_turn(db: Session, session_id: str, text: str) -> dict[str, Any]:
+def send_turn(db: Session, session_id: str, text: str, audio_url: str = "") -> dict[str, Any]:
     session = _find_session(db, session_id)
     if apply_timeout_if_needed(db, session) or _is_timed_out(session):
         raise ApiError("本次练习已达到会话时长上限，已自动结束", 409)
@@ -310,7 +310,14 @@ def send_turn(db: Session, session_id: str, text: str) -> dict[str, Any]:
     now = _now_ms()
     seq = _next_seq(db, session.id)
     student_turn = DialogTurn(
-        id=_uid("t"), session_id=session.id, seq=seq, speaker="student", text=text, at=now, interrupted=False
+        id=_uid("t"),
+        session_id=session.id,
+        seq=seq,
+        speaker="student",
+        text=text,
+        at=now,
+        interrupted=False,
+        audio_url=audio_url[:300],
     )
     db.add(student_turn)
     db.flush()
@@ -339,7 +346,7 @@ def send_turn(db: Session, session_id: str, text: str) -> dict[str, Any]:
     return {"session": _session_dict(db, session, turns + [reply_turn]), "reply": turn_to_dict(reply_turn)}
 
 
-def prepare_stream(db: Session, session_id: str, text: str) -> dict[str, Any]:
+def prepare_stream(db: Session, session_id: str, text: str, audio_url: str = "") -> dict[str, Any]:
     """SSE 流式发言：完成校验并落库学员发言，返回生成回复所需上下文（出错走普通 HTTP 错误）。"""
     session = _find_session(db, session_id)
     if apply_timeout_if_needed(db, session) or _is_timed_out(session):
@@ -354,7 +361,14 @@ def prepare_stream(db: Session, session_id: str, text: str) -> dict[str, Any]:
     now = _now_ms()
     seq = _next_seq(db, session.id)
     student_turn = DialogTurn(
-        id=_uid("t"), session_id=session.id, seq=seq, speaker="student", text=text, at=now, interrupted=False
+        id=_uid("t"),
+        session_id=session.id,
+        seq=seq,
+        speaker="student",
+        text=text,
+        at=now,
+        interrupted=False,
+        audio_url=audio_url[:300],
     )
     db.add(student_turn)
     db.flush()

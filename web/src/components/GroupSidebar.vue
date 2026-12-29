@@ -192,32 +192,32 @@ async function removeGroup(g: GroupInfo, e: Event) {
 </template>
 
 <style scoped>
-.groups { width: 210px; flex: none; border-right: 1px solid #f1f4fa; padding: 0 14px 0 6px; }
+.groups { width: 210px; flex: none; border-right: 1px solid #FAF8F3; padding: 0 14px 0 6px; }
 .group-row {
   display: flex; align-items: center; justify-content: space-between; gap: 4px; height: 40px; padding: 0 12px;
-  border-radius: 8px; cursor: pointer; font-size: 13.5px; color: #36465d; margin-bottom: 4px;
+  border-radius: 8px; cursor: pointer; font-size: 13.5px; color: #2B2F36; margin-bottom: 4px;
 }
-.group-row:hover { background: #f6f9ff; }
-.group-row.active { background: #eef4ff; color: #253752; font-weight: 600; }
-.group-row.sub { height: 38px; font-weight: 400; font-size: 13px; padding-left: 22px; color: #5f6e85; }
-.group-row.sub .g-count { color: #98a4b8; font-size: 12px; margin-left: 2px; }
+.group-row:hover { background: #FAF8F3; }
+.group-row.active { background: #E9EFFF; color: #0F42BC; font-weight: 600; }
+.group-row.sub { height: 38px; font-weight: 400; font-size: 13px; padding-left: 22px; color: #77736A; }
+.group-row.sub .g-count { color: #9B978D; font-size: 12px; margin-left: 2px; }
 .g-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .g-add { color: var(--blue); display: inline-flex; flex: none; }
 .g-ops { display: none; align-items: center; gap: 2px; flex: none; }
 .group-row.sub:hover .g-ops { display: inline-flex; }
 .group-row.sub:hover .g-count { display: none; }
-.g-op { width: 22px; height: 22px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; color: #6b7c94; }
-.g-op:hover { background: #e7efff; color: var(--blue); }
-.g-op.danger:hover { background: #ffefed; color: #e0533a; }
+.g-op { width: 22px; height: 22px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; color: #77736A; }
+.g-op:hover { background: #E9EFFF; color: var(--blue); }
+.g-op.danger:hover { background: #FDECEA; color: #C0392B; }
 .group-search { margin: 4px 0 12px; }
 .group-search input {
-  width: 100%; height: 32px; border: 1px solid #e8edf6; border-radius: 6px; padding: 0 10px; font-size: 12.5px; outline: none;
+  width: 100%; height: 32px; border: 1px solid #EFEADF; border-radius: 6px; padding: 0 10px; font-size: 12.5px; outline: none;
 }
-.group-search input::placeholder { color: #b6c0cf; }
+.group-search input::placeholder { color: #9B978D; }
 .group-search input:focus { border-color: var(--blue); }
-.g-empty { font-size: 12px; color: #a4afc1; text-align: center; padding: 12px 0; }
+.g-empty { font-size: 12px; color: #9B978D; text-align: center; padding: 12px 0; }
 .gm-body { padding: 6px 0 2px; }
-.gm-label { display: block; font-size: 13px; color: #46566e; margin-bottom: 8px; }
+.gm-label { display: block; font-size: 13px; color: #2B2F36; margin-bottom: 8px; }
 .gm-ipt { width: 100%; height: 40px; }
-.gm-tip { margin-top: 9px; font-size: 11.5px; color: #93a0b4; line-height: 1.6; }
+.gm-tip { margin-top: 9px; font-size: 11.5px; color: #9B978D; line-height: 1.6; }
 </style>

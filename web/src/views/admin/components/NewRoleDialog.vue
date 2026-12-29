@@ -341,66 +341,66 @@ async function save() {
 <style scoped>
 .dlg-head { display: flex; align-items: center; justify-content: space-between; padding: 20px 0 6px; }
 .dlg-title { font-size: 17px; font-weight: 700; color: var(--ink); }
-.dlg-close { width: 28px; height: 28px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; color: #8e9bb0; }
-.dlg-close:hover { background: #f2f5fb; }
+.dlg-close { width: 28px; height: 28px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; color: #9B978D; }
+.dlg-close:hover { background: #FAF8F3; }
 .role-form { padding-top: 4px; }
 .fld { margin-bottom: 14px; }
-.fld > label { display: block; font-size: 13px; color: #46566e; margin-bottom: 7px; }
+.fld > label { display: block; font-size: 13px; color: #2B2F36; margin-bottom: 7px; }
 .fld-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
-.fld-head label { font-size: 13px; color: #46566e; }
-.sec-line { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; color: #2d3d55; padding: 8px 0; margin-top: 4px; cursor: pointer; }
+.fld-head label { font-size: 13px; color: #2B2F36; }
+.sec-line { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; color: #2B2F36; padding: 8px 0; margin-top: 4px; cursor: pointer; }
 .sec-line.between { justify-content: space-between; cursor: default; margin-top: 8px; }
 .sec-line.between > span { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
-.collapse-ico { display: inline-flex; color: #5a6a82; }
+.collapse-ico { display: inline-flex; color: #77736A; }
 .filter-row { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
 .filter-row.between { justify-content: space-between; gap: 18px; }
 .f-group { display: flex; gap: 4px; flex-wrap: wrap; }
-.f-chip { padding: 3px 10px; border-radius: 6px; font-size: 12.5px; color: #6a7890; transition: all 0.12s; }
+.f-chip { padding: 3px 10px; border-radius: 6px; font-size: 12.5px; color: #77736A; transition: all 0.12s; }
 .f-chip:hover { color: var(--blue); }
-.f-chip.active { background: #e8f0ff; color: var(--blue); font-weight: 600; }
+.f-chip.active { background: #E9EFFF; color: var(--blue); font-weight: 600; }
 .avatar-grid {
   display: grid; grid-template-columns: repeat(7, 1fr); gap: 9px;
   max-height: 246px; overflow-y: auto; padding: 4px 2px 4px 0; margin-top: 4px;
 }
 .avatar-tile {
-  position: relative; height: 100px; border-radius: 10px; overflow: hidden; background: #f1f4fa;
+  position: relative; height: 100px; border-radius: 10px; overflow: hidden; background: #FAF8F3;
   border: 2px solid transparent; transition: all 0.14s; padding: 0;
 }
 .avatar-tile img { width: 100%; height: 100%; object-fit: cover; object-position: center top; }
-.avatar-tile:hover { border-color: #bdd3ff; }
-.avatar-tile.selected { border-color: var(--blue); box-shadow: 0 0 0 2px rgba(47, 107, 255, 0.16); }
+.avatar-tile:hover { border-color: #5B8BF0; }
+.avatar-tile.selected { border-color: var(--blue); box-shadow: 0 0 0 2px rgba(22, 87, 233, 0.16); }
 .tile-check {
   position: absolute; right: 4px; bottom: 4px; width: 18px; height: 18px; border-radius: 50%;
   background: var(--blue); color: #fff; display: flex; align-items: center; justify-content: center;
 }
-.avatar-empty { grid-column: 1 / -1; text-align: center; color: #a4afc1; font-size: 12.5px; padding: 20px 0; }
+.avatar-empty { grid-column: 1 / -1; text-align: center; color: #9B978D; font-size: 12.5px; padding: 20px 0; }
 .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-.ta { background: #f7f9fc; border-color: #edf1f8; }
+.ta { background: #FAF8F3; border-color: #FAF8F3; }
 .ta:focus { background: #fff; }
-.sel.placeholder { color: #b1bccd; }
+.sel.placeholder { color: #9B978D; }
 .cf-row { display: grid; grid-template-columns: 1fr 1fr 32px; gap: 8px; margin-bottom: 8px; align-items: center; }
 .tag-box {
-  position: relative; min-height: 40px; border: 1px solid #e6ebf4; border-radius: 8px; background: #f9fbfe;
+  position: relative; min-height: 40px; border: 1px solid #EFEADF; border-radius: 8px; background: #FAF8F3;
   display: flex; align-items: center; justify-content: space-between; padding: 6px 12px; cursor: pointer; gap: 10px;
 }
 .tag-values { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; }
-.placeholder-text { color: #a7b2c4; font-size: 12.5px; }
+.placeholder-text { color: #9B978D; font-size: 12.5px; }
 .tag-pill {
-  display: inline-flex; align-items: center; gap: 3px; background: #edf3ff; color: #3867d8;
+  display: inline-flex; align-items: center; gap: 3px; background: #E9EFFF; color: #1657E9;
   border-radius: 5px; padding: 2px 6px 2px 8px; font-size: 12px;
 }
-.tag-pill button { display: inline-flex; color: #6c8ee0; }
+.tag-pill button { display: inline-flex; color: #1657E9; }
 .dot-ring {
-  display: inline-flex; width: 14px; height: 14px; border-radius: 50%; border: 1px solid #9bb0d6;
-  align-items: center; justify-content: center; font-size: 11px; line-height: 1; color: #7f95bd;
+  display: inline-flex; width: 14px; height: 14px; border-radius: 50%; border: 1px solid #C7D8FB;
+  align-items: center; justify-content: center; font-size: 11px; line-height: 1; color: #77736A;
 }
 .tag-pop {
   position: absolute; left: 0; bottom: calc(100% + 8px); width: 330px; background: #fff; border-radius: 12px;
-  box-shadow: 0 16px 44px rgba(40, 62, 130, 0.18); border: 1px solid #eef2fa; padding: 12px 14px; z-index: 20; cursor: default;
+  box-shadow: 0 16px 44px rgba(40, 62, 130, 0.18); border: 1px solid #FAF8F3; padding: 12px 14px; z-index: 20; cursor: default;
 }
-.tp-title { font-size: 12.5px; font-weight: 700; color: #34445c; margin-bottom: 8px; }
+.tp-title { font-size: 12.5px; font-weight: 700; color: #2B2F36; margin-bottom: 8px; }
 .tp-chips { display: flex; flex-wrap: wrap; gap: 7px; }
-.tp-chip { padding: 3px 9px; border-radius: 5px; background: #f3f6fc; color: #5d6d86; font-size: 12px; transition: all 0.12s; }
-.tp-chip:hover { background: #e9f1ff; color: var(--blue); }
-.tp-chip.active { background: #e4eeff; color: var(--blue); font-weight: 600; }
+.tp-chip { padding: 3px 9px; border-radius: 5px; background: #FAF8F3; color: #77736A; font-size: 12px; transition: all 0.12s; }
+.tp-chip:hover { background: #E9EFFF; color: var(--blue); }
+.tp-chip.active { background: #E9EFFF; color: var(--blue); font-weight: 600; }
 </style>

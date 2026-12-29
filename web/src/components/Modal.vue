@@ -53,9 +53,10 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
 .modal-box {
   max-width: calc(100vw - 40px);
   max-height: calc(100vh - 48px);
-  background: #fff;
-  border-radius: 18px;
-  box-shadow: 0 30px 80px rgba(26, 45, 100, 0.22);
+  background: #fffdf9;
+  border: 1px solid #e1dbcb;
+  border-radius: 20px;
+  box-shadow: 0 30px 80px rgba(23, 23, 28, 0.24);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -64,20 +65,20 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 20px 26px 6px;
+  padding: 22px 26px 8px;
   flex: none;
 }
-.modal-title { font-size: 16px; font-weight: 700; color: var(--ink); }
+.modal-title { font-size: 18px; font-weight: 700; color: var(--ink); }
 .modal-close {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #93a0b5;
+  color: #9b978d;
 }
-.modal-close:hover { background: #f2f5fb; color: var(--ink); }
+.modal-close:hover { background: #efeae0; color: var(--ink); }
 .modal-body { overflow-y: auto; flex: 1; }
 .modal-foot {
   flex: none;

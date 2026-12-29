@@ -16,6 +16,8 @@ import type {
   Evaluation,
   OrgUserItem,
   PracticeSession,
+  PushCampaign,
+  PushPayload,
   ReportItem,
   RoleProfile,
   Rubric,
@@ -36,8 +38,8 @@ import type {
 
 export const api = {
   /* 登录 */
-  login: (username: string, password: string) =>
-    request<{ token: string; user: AuthUser }>('POST', '/api/auth/login', { username, password }),
+  login: (username: string, password: string, portal?: string) =>
+    request<{ token: string; user: AuthUser }>('POST', '/api/auth/login', { username, password, portal: portal || '' }),
   me: () => request<AuthUser>('GET', '/api/auth/me'),
   demoAccounts: () => request<DemoAccounts>('GET', '/api/auth/demo-accounts'),
 
@@ -103,6 +105,14 @@ export const api = {
     fd.append('file', blob, `recording.${ext}`)
     return uploadFile<{ url: string; key: string; size: number }>(`/api/sessions/${sessionId}/recording`, fd)
   },
+  /* 语音转文字：上传录音片段，返回识别文本 */
+  transcribeSpeech: (blob: Blob) => {
+    const type = blob.type || ''
+    const ext = type.includes('ogg') ? 'ogg' : type.includes('mp4') ? 'm4a' : type.includes('wav') ? 'wav' : type.includes('mpeg') ? 'mp3' : 'webm'
+    const fd = new FormData()
+    fd.append('file', blob, `speech.${ext}`)
+    return uploadFile<{ text: string; audioUrl?: string }>('/api/asr/transcribe', fd)
+  },
   startSession: (taskId: number, roleId?: number) =>
     request<PracticeSession>('POST', `/api/student/tasks/${taskId}/sessions`, { roleId }),
   getSession: (sessionId: string) =>
@@ -110,8 +120,8 @@ export const api = {
   pauseSession: (sessionId: string) => request<PracticeSession>('POST', `/api/sessions/${sessionId}/pause`),
   resumeSession: (sessionId: string) => request<PracticeSession>('POST', `/api/sessions/${sessionId}/resume`),
   interruptSession: (sessionId: string) => request<PracticeSession>('POST', `/api/sessions/${sessionId}/interrupt`),
-  sendTurn: (sessionId: string, text: string) =>
-    request<{ session: PracticeSession; reply: Turn }>('POST', `/api/sessions/${sessionId}/turns`, { text }),
+  sendTurn: (sessionId: string, text: string, audioUrl?: string) =>
+    request<{ session: PracticeSession; reply: Turn }>('POST', `/api/sessions/${sessionId}/turns`, { text, audioUrl: audioUrl || '' }),
   hangup: (sessionId: string) => request<{ status: string }>('POST', `/api/sessions/${sessionId}/hangup`),
   getEvaluation: (sessionId: string) =>
     request<{ status: 'analyzing' | 'done'; evaluation?: Evaluation }>('GET', `/api/sessions/${sessionId}/evaluation`),
@@ -167,10 +177,36 @@ export const api = {
       '/api/ai/test',
     ),
   listUsers: () => request<OrgUserItem[]>('GET', '/api/users'),
+  createUser: (payload: { name: string; username: string; password?: string; role: string; group?: string; department?: string; phone?: string }) =>
+    request<OrgUserItem>('POST', '/api/users', payload),
+  updateUser: (id: number, payload: Partial<{ name: string; username: string; role: string; group: string; department: string; phone: string; active: boolean }>) =>
+    request<OrgUserItem>('PUT', `/api/users/${id}`, payload),
+  toggleUser: (id: number) => request<OrgUserItem>('POST', `/api/users/${id}/toggle`),
+  resetUserPassword: (id: number, password = '123456') =>
+    request<{ ok: boolean }>('POST', `/api/users/${id}/reset-password`, { password }),
+  deleteUser: (id: number) => request<{ ok: boolean }>('DELETE', `/api/users/${id}`),
+  updateProfile: (payload: { name?: string; phone?: string; department?: string }) =>
+    request<AuthUser>('PUT', '/api/auth/profile', payload),
+  changePassword: (payload: { oldPassword: string; newPassword: string }) =>
+    request<{ ok: boolean }>('POST', '/api/auth/password', payload),
+  getScoringRules: () => request<any>('GET', '/api/config/scoring'),
+  saveScoringRules: (value: any) => request<any>('PUT', '/api/config/scoring', { value }),
+  getRolePermissions: () => request<{ roles: any[]; allPermissions: string[] }>('GET', '/api/config/permissions'),
+  saveRolePermissions: (value: any) => request<any>('PUT', '/api/config/permissions', { value }),
+  getDepartments: () => request<{ total: number; orgs: any[] }>('GET', '/api/config/departments'),
+  addDepartment: (payload: { org: string; team?: string }) => request<{ ok: boolean }>('POST', '/api/config/departments', { value: payload }),
 
   /* 实时对练：SSE 流式发言 */
-  streamTurn: (sessionId: string, text: string, onDelta: (delta: string) => void) =>
-    streamTurn(sessionId, text, onDelta),
+  streamTurn: (sessionId: string, text: string, onDelta: (delta: string) => void, audioUrl?: string) =>
+    streamTurn(sessionId, text, onDelta, audioUrl),
+
+  uploadAudioClip: (blob: Blob) => {
+    const type = blob.type || ''
+    const ext = type.includes('wav') ? 'wav' : type.includes('ogg') ? 'ogg' : type.includes('mp4') ? 'm4a' : type.includes('mpeg') ? 'mp3' : 'webm'
+    const fd = new FormData()
+    fd.append('file', blob, `clip.${ext}`)
+    return uploadFile<{ url: string; key: string; size: number }>('/api/uploads/audio', fd)
+  },
 
   /* 智能助手 */
   assistantChat: (message: string, history: { role: string; content: string }[]) =>
@@ -225,6 +261,13 @@ export const api = {
   listSopSessions: () => request<SopSessionSummary[]>('GET', '/api/sop/sessions'),
 
   /* 数据中心 */
-  getAnalyticsOverview: () => request<AnalyticsOverview>('GET', '/api/analytics/overview'),
+  getAnalyticsOverview: (range: 'week' | 'month' | 'quarter' | '' = '') =>
+    request<AnalyticsOverview>('GET', `/api/analytics/overview${range ? `?range=${range}` : ''}`),
   getStudentProfile: (userId: number) => request<StudentProfile>('GET', `/api/analytics/students/${userId}`),
+
+  /* 智能运营 · 学习推送 */
+  listPushes: () => request<PushCampaign[]>('GET', '/api/pushes'),
+  createPush: (payload: PushPayload) => request<PushCampaign>('POST', '/api/pushes', payload),
+  updatePush: (id: number, payload: PushPayload) => request<PushCampaign>('PATCH', `/api/pushes/${id}`, payload),
+  deletePush: (id: number) => request<{ ok: boolean }>('DELETE', `/api/pushes/${id}`),
 }

@@ -7,7 +7,7 @@ const router = createRouter({
   scrollBehavior: () => ({ top: 0 }),
   routes: [
     { path: '/', redirect: '/admin/home' },
-    { path: '/login', name: 'login', component: () => import('@/views/LoginView.vue'), meta: { title: '登录', layout: 'blank' } },
+    { path: '/login', name: 'login', component: () => import('@/views/auth/LoginView.vue'), meta: { title: '登录', layout: 'blank' } },
     {
       path: '/admin',
       component: AppShell,
@@ -88,7 +88,7 @@ const router = createRouter({
           component: () => import('@/views/admin/ConfigView.vue'),
           meta: { title: '配置中心', activeMenu: 'config' },
         },
-        { path: 'compliance', redirect: '/admin/config?tab=compliance' },
+        { path: 'compliance', name: 'admin-compliance', component: () => import('@/views/admin/ComplianceView.vue'), meta: { title: '合规与审计', activeMenu: 'compliance' } },
       ],
     },
     {
@@ -104,13 +104,9 @@ const router = createRouter({
           component: () => import('@/views/student/StudentHome.vue'),
           meta: { title: '学员首页', activeMenu: 'home' },
         },
-        {
-          path: 'learning',
-          name: 'student-learning',
-          component: () => import('@/views/student/LearningCenter.vue'),
-          meta: { title: '学习中心', activeMenu: 'learning' },
-        },
-        { path: 'sop', redirect: '/student/learning?tab=exam' },
+        /* 学习中心 / SOP 考试不在 Figma 设计稿范围内，已封存（保留组件但禁用入口） */
+        { path: 'learning', redirect: '/student/home' },
+        { path: 'sop', redirect: '/student/home' },
         {
           path: 'tasks',
           name: 'student-tasks',
@@ -144,12 +140,7 @@ const router = createRouter({
       component: () => import('@/views/student/StudentReport.vue'),
       meta: { title: '练习报告', layout: 'focus' },
     },
-    {
-      path: '/student/sop/practice/:sessionId',
-      name: 'student-sop-practice',
-      component: () => import('@/views/student/SopPractice.vue'),
-      meta: { title: 'SOP 考试', layout: 'focus' },
-    },
+    { path: '/student/sop/practice/:sessionId', redirect: '/student/home' },
     { path: '/:pathMatch(.*)*', name: 'not-found', component: () => import('@/views/NotFound.vue'), meta: { title: '页面不存在', layout: 'blank' } },
   ],
 })
@@ -169,7 +160,7 @@ router.beforeEach((to) => {
 
 router.afterEach((to) => {
   const title = (to.meta?.title as string) || ''
-  document.title = title ? `${title} · 智能陪练` : '智能陪练'
+  document.title = title ? `${title} · 小哆陪练` : '小哆陪练'
 })
 
 export default router
