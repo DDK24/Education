@@ -12,6 +12,9 @@ else
   git commit -m "$MSG"
 fi
 
+echo "正在同步远端 main..."
+git pull --rebase origin main
+
 echo "正在推送到 GitHub main..."
 git push origin main
 echo "完成：$(git log --oneline -1)"
