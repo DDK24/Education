@@ -26,6 +26,11 @@ def get_session(session_id: str, db: Session = Depends(get_db), _s: PracticeSess
     return practice_service.get_session(db, session_id)
 
 
+@router.get("/sessions/{session_id}/suggestion")
+def session_suggestion(session_id: str, db: Session = Depends(get_db), _s: PracticeSession = Depends(require_session_access)) -> dict:
+    return practice_service.suggestion_for_session(db, session_id)
+
+
 @router.post("/sessions/{session_id}/pause")
 def pause_session(session_id: str, db: Session = Depends(get_db), _s: PracticeSession = Depends(require_session_access)) -> dict:
     return practice_service.pause_session(db, session_id)

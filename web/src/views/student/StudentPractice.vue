@@ -141,7 +141,8 @@ const elapsed = computed(() => {
 })
 const stage = computed(() => {
   if (!session.value || !dialogue.value) return null
-  const idx = Math.min(session.value.stageIndex, dialogue.value.stages.length - 1)
+  const idx = session.value.stageIndex || 0
+  if (idx < 0 || idx >= dialogue.value.stages.length) return null
   return dialogue.value.stages[idx] || null
 })
 const stageNo = computed(() => {
@@ -189,17 +190,38 @@ const inputPlaceholder = computed(() => {
   if (recording.value) return '正在聆听，请说话…'
   return isTextMode.value ? '请输入话术，按 Enter 发送' : '输入话术，按 Enter 发送（也可点击麦克风说话）'
 })
+const liveSuggestion = ref('')
+const suggestionLoading = ref(false)
+let suggestionSeq = 0
 const showSuggestion = computed(() => {
   return (
-    speechHintEnabled.value &&
-    !!stage.value?.suggestion &&
+    (!!liveSuggestion.value || suggestionLoading.value) &&
     isLive.value &&
     !isPaused.value &&
     !sending.value &&
-    !suggestionHidden.value &&
-    (session.value?.stageIndex || 0) < (dialogue.value?.stages.length || 0)
+    !suggestionHidden.value
   )
 })
+
+async function loadSuggestion() {
+  const sid = session.value?.id
+  const seq = ++suggestionSeq
+  if (!sid || !isLive.value || isPaused.value || !stage.value || suggestionHidden.value) {
+    liveSuggestion.value = ''
+    suggestionLoading.value = false
+    return
+  }
+  suggestionLoading.value = true
+  try {
+    const res = await api.getSuggestion(sid)
+    if (seq !== suggestionSeq) return
+    liveSuggestion.value = (res.suggestion || '').trim()
+  } catch {
+    if (seq === suggestionSeq) liveSuggestion.value = String(stage.value?.suggestion || '').trim()
+  } finally {
+    if (seq === suggestionSeq) suggestionLoading.value = false
+  }
+}
 
 const evalTips = [
   '正在整理完整对话上下文…',
@@ -223,6 +245,7 @@ onMounted(async () => {
       router.replace('/student/tasks')
       return
     }
+    void loadSuggestion()
     if (res.session.status === 'evaluating') {
       // 页面刷新 / 超时自动挂断后仍在评价中：直接进入「分析中」状态并轮询报告
       evaluating.value = true
@@ -339,6 +362,7 @@ function stopSpeaking() {
 }
 function speakFallback(t: Turn, seq: number) {
   if (seq !== speakSeq) return
+  if (voicePlayback || playingVoiceId.value) stopVoicePlayback()
   if (!('speechSynthesis' in window)) {
     speakingTurnId.value = null
     resumeCallMic()
@@ -365,6 +389,8 @@ async function speakTurn(t: Turn) {
     resumeCallMic()
     return
   }
+  // 全局同时只允许播放一个音频：AI 开始播报前先停掉学员原声回放
+  if (voicePlayback || playingVoiceId.value) stopVoicePlayback()
   stopSpeaking()
   const seq = speakSeq
   speakingTurnId.value = t.id
@@ -571,6 +597,7 @@ async function send(text?: string) {
     sending.value = false
     streamingId.value = null
     await scrollChat()
+    void loadSuggestion()
   }
 }
 function onInputKeydown(e: KeyboardEvent) {
@@ -780,10 +807,11 @@ function onBack() {
             <div class="suggest-card">
               <div class="sg-head">
                 <span class="sg-tag"><Sparkles :size="11" /> 您可以说</span>
-                <button class="sg-send" :disabled="sending" @click="send(stage.suggestion)">点击发送 · Enter</button>
+                <button class="sg-send" :disabled="sending || !liveSuggestion" @click="send(liveSuggestion)">点击发送 · Enter</button>
                 <button class="sg-close" title="收起建议" @click="toggleSuggestion(true)"><X :size="13" /></button>
               </div>
-              <p class="sg-text" :class="{ disabled: sending }" @click="!sending && send(stage.suggestion)">{{ stage.suggestion }}</p>
+              <p v-if="liveSuggestion" class="sg-text" :class="{ disabled: sending }" @click="!sending && send(liveSuggestion)">{{ liveSuggestion }}</p>
+              <p v-else class="sg-text sg-loading">正在结合当前对话生成参考话术…</p>
             </div>
           </div>
 
@@ -829,7 +857,7 @@ function onBack() {
           <span v-if="recording" class="rec-tip">正在实时转写，说完后 2 秒无语音自动发送（也可再点麦克风提前发送）</span>
           <span v-else-if="sending">正在发送，请稍候（请勿重复点击）…</span>
           <span v-else>Enter 发送 · 对话会按节点推进</span>
-          <button v-if="stage && stage.suggestion" class="talk-hint-toggle" @click="toggleSuggestion()">
+          <button v-if="stage" class="talk-hint-toggle" @click="toggleSuggestion()">
             {{ suggestionHidden ? '话术提示已关闭 · 展开' : '话术提示已开启 · 先收起' }}
           </button>
         </div>

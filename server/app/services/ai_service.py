@@ -41,6 +41,60 @@ def _new_node_id() -> str:
     return f"n-{uuid.uuid4().hex[:10]}"
 
 
+def generate_stage_suggestions(
+    db: Session,
+    script_dict: dict[str, Any],
+    role: dict[str, Any],
+    nodes: list[dict[str, Any]],
+) -> list[str]:
+    """按剧本真实会话节点生成参考话术（有 LLM 用 LLM，失败时回落到演示话术）。"""
+    if not nodes:
+        return []
+    existing = [str(n.get("suggestion") or "").strip() for n in nodes]
+    if all(existing):
+        return existing
+    t0 = time.perf_counter()
+    used_llm = False
+    llm_ok = True
+    detail = ""
+    out_map: dict[str, str] = {}
+    if llm_client.enabled:
+        knowledge = document_service.knowledge_excerpt(db, script_dict)
+        raw = llm_client.chat(
+            prompts.build_stage_suggestions_messages(script_dict, role, nodes, knowledge),
+            temperature=0.5,
+            max_tokens=1400,
+            json_mode=True,
+        )
+        parsed = extract_json(raw)
+        items = parsed.get("suggestions") if isinstance(parsed, dict) else None
+        if isinstance(items, list):
+            for it in items:
+                if isinstance(it, dict):
+                    title = str(it.get("title") or "").strip()
+                    sug = str(it.get("suggestion") or "").strip()
+                    if title and sug:
+                        out_map[title] = sug
+            used_llm = bool(out_map)
+        if not used_llm:
+            llm_ok = False
+            detail = llm_client.last_error or "模型返回结构不合法"
+    demo = demo_engine.dialogue_for(int(script_dict.get("id") or 0), script_dict.get("name", ""))
+    demo_stages = demo.get("stages") or []
+    result: list[str] = []
+    for i, n in enumerate(nodes):
+        title = str(n.get("title") or "").strip()
+        sug = str(n.get("suggestion") or "").strip() or out_map.get(title, "")
+        if not sug and i < len(demo_stages):
+            sug = str(demo_stages[i].get("suggestion") or "")
+        if not sug:
+            sug = "您好，关于这个问题我先为您做个简要说明，再结合您的实际情况给您更合适的建议。"
+        result.append(sug)
+    _log(db, "suggestions", "llm" if used_llm else "demo", llm_ok, _ms(t0), detail)
+    db.commit()
+    return result
+
+
 # --------------------------------------------------------------------------- #
 # 场景润色
 # --------------------------------------------------------------------------- #
@@ -202,14 +256,28 @@ def preview_chat(
 # 实时对练中的 AI 客户回复（同步 / SSE 流式）
 # --------------------------------------------------------------------------- #
 def _live_stage(session: PracticeSession) -> tuple[list[dict[str, Any]], dict[str, Any] | None, str]:
+    """生成下一句 AI 回复时，引导到“下一个尚未完成的会话节点”。
+
+    开场白已是第 1 个节点（索引 0）；学员回应后，AI 应推进到下一个节点，
+    不再重复当前节点的开场问题，避免答非所问。
+    """
     ctx = session.context or {}
     dialogue = ctx.get("dialogue") or demo_engine.dialogue_for(session.script_id)
     stages = dialogue.get("stages") or []
+    closing = dialogue.get("closing") or "好的，那我再考虑考虑，有需要再联系你，谢谢。"
     if not stages:
-        return stages, None, dialogue.get("closing") or "好的，谢谢。"
-    stage = stages[min(session.stage_index, len(stages) - 1)]
-    fallback = stage.get("aiReplyAfter") or dialogue.get("closing") or ""
-    return stages, stage, fallback
+        return stages, {"title": "自由对话", "desc": closing, "indicator": "自然结束对话"}, closing
+    next_idx = session.stage_index + 1
+    if next_idx < len(stages):
+        stage = stages[next_idx]
+        fallback = prompts.clean_customer_line(stage.get("aiReplyAfter") or stage.get("desc")) or closing
+        return stages, stage, fallback
+    stage = {
+        "title": "自由对话",
+        "desc": closing,
+        "indicator": "客户礼貌结束沟通，不再提出新的问题",
+    }
+    return stages, stage, closing
 
 
 def _live_messages(db: Session, session: PracticeSession, history: list[dict[str, Any]]) -> list[dict[str, str]]:
@@ -233,6 +301,34 @@ def _live_messages(db: Session, session: PracticeSession, history: list[dict[str
     return messages
 
 
+def live_suggestion(db: Session, session: PracticeSession, history: list[dict[str, Any]]) -> str:
+    """按当前真实上下文生成话术提示；失败时回落到当前节点缓存话术。"""
+    ctx = session.context or {}
+    dialogue = ctx.get("dialogue") or {}
+    stages = dialogue.get("stages") or []
+    if not stages or session.stage_index >= len(stages):
+        return ""
+    stage = stages[session.stage_index] or {}
+    fallback = str(stage.get("suggestion") or "").strip()
+    if not llm_client.enabled:
+        return fallback
+    script_ctx = ctx.get("script") or {}
+    last_text = next((str(h.get("text") or "") for h in reversed(history) if h.get("speaker") == "ai"), "")
+    knowledge = document_service.knowledge_excerpt(db, script_ctx, query=last_text or str(stage.get("title") or ""))
+    t0 = time.perf_counter()
+    raw = llm_client.chat(
+        prompts.build_live_suggestion_messages(ctx, stage, history, knowledge),
+        temperature=0.7,
+        max_tokens=220,
+    )
+    if raw and raw.strip():
+        text = raw.strip().strip('"“”').replace("\n", " ").strip()
+        _log(db, "suggestion", "llm", True, _ms(t0), "")
+        return text[:260]
+    _log(db, "suggestion", "demo", False, _ms(t0), llm_client.last_error)
+    return fallback
+
+
 def live_reply(db: Session, session: PracticeSession, history: list[dict[str, Any]]) -> str:
     _stages, _stage, fallback = _live_stage(session)
     t0 = time.perf_counter()
@@ -243,7 +339,7 @@ def live_reply(db: Session, session: PracticeSession, history: list[dict[str, An
     if llm_client.enabled:
         raw = llm_client.chat(_live_messages(db, session, history), temperature=0.9, max_tokens=200)
         if raw and raw.strip():
-            text = raw.strip().strip('"“”')
+            text = prompts.clean_customer_line(raw.strip().strip('"“”'))
             used_llm = True
         else:
             llm_ok = False

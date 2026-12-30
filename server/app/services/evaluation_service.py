@@ -260,9 +260,10 @@ def compute_evaluation(db: Session, session: PracticeSession) -> dict[str, Any]:
     script_ctx = ctx.get("script") or {}
 
     task_row = db.get(Task, session.task_id)
-    progress = db.get(LearnerProgress, session.task_id)
+    uid = int(session.user_id or 0)
+    progress = db.get(LearnerProgress, (session.task_id, uid)) if task_row is not None else None
     if progress is None and task_row is not None:
-        progress = LearnerProgress(task_id=session.task_id, completed_times=0, updated_at=now_str())
+        progress = LearnerProgress(task_id=session.task_id, user_id=uid, completed_times=0, updated_at=now_str())
         db.add(progress)
 
     required = task_row.required_times if task_row else int(task_ctx.get("requiredTimes") or 10)

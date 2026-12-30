@@ -117,6 +117,7 @@ export const api = {
     request<PracticeSession>('POST', `/api/student/tasks/${taskId}/sessions`, { roleId }),
   getSession: (sessionId: string) =>
     request<{ session: PracticeSession; task: any; script: any; role: RoleProfile; progress: any; dialogue: any }>('GET', `/api/sessions/${sessionId}`),
+  getSuggestion: (sessionId: string) => request<{ suggestion: string }>('GET', `/api/sessions/${sessionId}/suggestion`),
   pauseSession: (sessionId: string) => request<PracticeSession>('POST', `/api/sessions/${sessionId}/pause`),
   resumeSession: (sessionId: string) => request<PracticeSession>('POST', `/api/sessions/${sessionId}/resume`),
   interruptSession: (sessionId: string) => request<PracticeSession>('POST', `/api/sessions/${sessionId}/interrupt`),

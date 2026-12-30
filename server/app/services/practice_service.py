@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import re
 import time
 import uuid
 from typing import Any
@@ -27,7 +28,7 @@ from ..serializers import (
     session_to_dict,
     turn_to_dict,
 )
-from . import ai_service, compliance_service, demo_engine, evaluation_service, role_service, task_service
+from . import ai_service, compliance_service, demo_engine, evaluation_service, prompts, role_service, task_service
 
 
 def _now_ms() -> int:
@@ -36,6 +37,42 @@ def _now_ms() -> int:
 
 def _uid(prefix: str) -> str:
     return f"{prefix}-{_now_ms()}-{uuid.uuid4().hex[:5]}"
+
+
+def _build_dialogue(db: Session, script_dict: dict[str, Any], role: dict[str, Any]) -> dict[str, Any]:
+    """根据剧本真实场景、角色和会话框架节点生成对练阶段与参考话术。"""
+    demo = copy.deepcopy(demo_engine.dialogue_for(int(script_dict.get("id") or 0), script_dict.get("name", "")))
+    framework = script_dict.get("framework") or {}
+    nodes = [n for n in (framework.get("nodes") or []) if isinstance(n, dict)]
+    if not nodes:
+        return demo
+    # 参考话术读取剧本节点已缓存的 suggestion（或演示兜底），不在开场同步调用大模型，避免进入对练等待
+    demo_by_title = {str(st.get("title") or ""): str(st.get("suggestion") or "") for st in (demo.get("stages") or [])}
+    demo_stages = demo.get("stages") or []
+    stages: list[dict[str, Any]] = []
+    for i, n in enumerate(nodes):
+        title = str(n.get("title") or f"节点{i + 1}").strip()
+        desc = str(n.get("desc") or "").strip()
+        spoken = prompts.clean_customer_line(desc)
+        indicator = str(n.get("indicator") or "").strip()
+        suggestion = str(n.get("suggestion") or "").strip() or demo_by_title.get(title, "")
+        if not suggestion and i < len(demo_stages):
+            suggestion = str(demo_stages[i].get("suggestion") or "")
+        if not suggestion:
+            suggestion = f"您好，关于{title}，我先结合您的情况为您做个说明，再根据您的需求给出合适的建议。"
+        stages.append(
+            {
+                "title": title,
+                "desc": desc,
+                "indicator": indicator,
+                "suggestion": suggestion,
+                "aiReplyAfter": spoken,
+            }
+        )
+    first_desc = str(nodes[0].get("desc") or "")
+    opening = prompts.clean_customer_line(first_desc) or demo.get("opening") or "你好。"
+    closing = demo.get("closing") or ""
+    return {"opening": opening, "closing": closing, "stages": stages}
 
 
 def _find_session(db: Session, session_id: str, not_found: str = "会话不存在") -> PracticeSession:
@@ -151,7 +188,7 @@ def start_session(
     if not roles:
         roles = [role_to_dict(role)]
 
-    dialogue = copy.deepcopy(demo_engine.dialogue_for(int(script_dict["id"]), script_dict.get("name", "")))
+    dialogue = _build_dialogue(db, script_dict, role_to_dict(role))
     opening = dialogue["opening"].replace(
         "咱们的理财产品", "你们的理财产品" if role.avatar == "liu" else "咱们的理财产品"
     )
@@ -216,9 +253,8 @@ def get_session(db: Session, session_id: str) -> dict[str, Any]:
     script_ctx = ctx.get("script") or {}
 
     task_row = db.get(Task, session.task_id)
-    progress_row = db.get(LearnerProgress, session.task_id)
-    completed = progress_row.completed_times if progress_row else 0
     required = task_row.required_times if task_row else int(task_ctx.get("requiredTimes") or 10)
+    completed = task_service.completed_times(db, session.task_id, int(session.user_id or 0)) if task_row else 0
     progress = progress_to_dict(session.task_id, required, completed)
 
     role_ctx = ctx.get("role")
@@ -230,6 +266,15 @@ def get_session(db: Session, session_id: str) -> dict[str, Any]:
     dialogue = ctx.get("dialogue") or copy.deepcopy(
         demo_engine.dialogue_for(session.script_id, script_ctx.get("name", ""))
     )
+    # 若旧会话仍使用演示引擎写死阶段，按剧本真实会话框架重建（含按节点生成的参考话术）
+    fw_nodes = [n for n in ((script_ctx.get("framework") or {}).get("nodes") or []) if isinstance(n, dict)]
+    cur_titles = [str(st.get("title") or "") for st in (dialogue.get("stages") or [])]
+    fw_titles = [str(n.get("title") or "") for n in fw_nodes]
+    if fw_nodes and (cur_titles != fw_titles or any(not st.get("suggestion") for st in (dialogue.get("stages") or []))):
+        dialogue = _build_dialogue(db, script_ctx, role_ctx)
+        ctx["dialogue"] = dialogue
+        session.context = ctx
+        db.commit()
     task_out = {
         "id": session.task_id,
         "name": task_ctx.get("name") or (task_row.name if task_row else ""),
@@ -248,6 +293,13 @@ def get_session(db: Session, session_id: str) -> dict[str, Any]:
         "rubric": script_ctx.get("rubric") or {},
         "advanced": script_ctx.get("advanced") or {},
     }
+    # 所有节点完成后进入自由对话：服务端也清空话术建议，避免前端缓存旧状态时继续显示最后一句建议
+    dialogue_out = dialogue
+    stages_list = (dialogue or {}).get("stages") or []
+    if stages_list and int(session.stage_index or 0) >= len(stages_list):
+        dialogue_out = copy.deepcopy(dialogue)
+        for st in dialogue_out.get("stages") or []:
+            st["suggestion"] = ""
     return {
         "session": _session_dict(db, session, turns),
         "task": task_out,
@@ -255,13 +307,39 @@ def get_session(db: Session, session_id: str) -> dict[str, Any]:
         "role": role_ctx,
         "roles": roles_ctx,
         "progress": progress,
-        "dialogue": dialogue,
+        "dialogue": dialogue_out,
     }
 
 
 # --------------------------------------------------------------------------- #
 # 状态机操作
 # --------------------------------------------------------------------------- #
+def suggestion_for_session(db: Session, session_id: str) -> dict[str, Any]:
+    """基于真实对话历史生成当前学员下一句话术提示。"""
+    session = _find_session(db, session_id)
+    if session.status != "live":
+        return {"suggestion": ""}
+    turns = _turns(db, session.id)
+    if not turns or turns[-1].speaker != "ai":
+        return {"suggestion": ""}
+    ctx = session.context or {}
+    dialogue = ctx.get("dialogue") or {}
+    stages = dialogue.get("stages") or []
+    if not stages or session.stage_index >= len(stages):
+        return {"suggestion": ""}
+    key = f"{turns[-1].id}:{session.stage_index}"
+    cache = ctx.get("suggestion_cache") or {}
+    if cache.get("key") == key and cache.get("text"):
+        return {"suggestion": cache["text"]}
+    history = [turn_to_dict(t) for t in turns]
+    text = ai_service.live_suggestion(db, session, history)
+    if not text:
+        text = str((stages[session.stage_index] or {}).get("suggestion") or "")
+    session.context = {**ctx, "suggestion_cache": {"key": key, "text": text}}
+    db.commit()
+    return {"suggestion": text}
+
+
 def pause_session(db: Session, session_id: str) -> dict[str, Any]:
     session = _find_session(db, session_id)
     if session.status == "live":
@@ -422,10 +500,11 @@ def complete_stream(db: Session, prep: dict[str, Any], reply_text: str, meta: di
 
 def _finish_without_evaluation(db: Session, session: PracticeSession) -> None:
     """任务关闭了评价：挂断即结束，只累计完成次数与练过人次，不生成报告。"""
-    progress = db.get(LearnerProgress, session.task_id)
     task_row = db.get(Task, session.task_id)
+    uid = int(session.user_id or 0)
+    progress = db.get(LearnerProgress, (session.task_id, uid)) if task_row is not None else None
     if progress is None and task_row is not None:
-        progress = LearnerProgress(task_id=session.task_id, completed_times=0, updated_at=now_str())
+        progress = LearnerProgress(task_id=session.task_id, user_id=uid, completed_times=0, updated_at=now_str())
         db.add(progress)
     if progress is not None:
         progress.completed_times += 1

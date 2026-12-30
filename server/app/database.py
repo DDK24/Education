@@ -79,6 +79,31 @@ def ensure_light_migrations() -> None:
             if "audio_url" not in turn_cols:
                 conn.execute(text("ALTER TABLE dialog_turns ADD COLUMN audio_url VARCHAR(300) DEFAULT ''"))
 
+    # 学员进度按 (task_id, user_id) 隔离：旧表只有 task_id 主键，需要重建并按历史会话回填
+    if "learner_progress" in insp.get_table_names():
+        lp_cols = {c["name"] for c in insp.get_columns("learner_progress")}
+        if "user_id" not in lp_cols:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE learner_progress RENAME TO learner_progress_old"))
+                conn.execute(
+                    text(
+                        "CREATE TABLE learner_progress ("
+                        "task_id INTEGER NOT NULL, user_id INTEGER NOT NULL, "
+                        "completed_times INTEGER NOT NULL DEFAULT 0, updated_at VARCHAR(32), "
+                        "PRIMARY KEY (task_id, user_id))"
+                    )
+                )
+                if "practice_sessions" in insp.get_table_names():
+                    conn.execute(
+                        text(
+                            "INSERT INTO learner_progress (task_id, user_id, completed_times, updated_at) "
+                            "SELECT task_id, COALESCE(user_id, 0), COUNT(*), MAX(created_at) "
+                            "FROM practice_sessions WHERE status IN ('reported','ended') "
+                            "GROUP BY task_id, COALESCE(user_id, 0)"
+                        )
+                    )
+                conn.execute(text("DROP TABLE learner_progress_old"))
+
     # 第三批：任务自动推送、SOP 随机出题计划
     if "tasks" in insp.get_table_names():
         task_cols = {c["name"] for c in insp.get_columns("tasks")}

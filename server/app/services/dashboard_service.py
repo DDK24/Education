@@ -387,7 +387,8 @@ def student_task_detail(db: Session, task_id: int, user: Any = None) -> dict[str
         raise ApiError("该任务尚未配置可用的客户角色", 400)
 
     framework = script_dict.get("framework") or {"theme": "", "fileName": "", "nodes": []}
-    progress = task_service.progress_of(db, task)
+    uid = None if (user and getattr(user, "role", "student") in ("teacher", "admin")) else (int(user.id) if user is not None else None)
+    progress = task_service.progress_of(db, task, uid)
     task_payload = task_to_dict(task, progress["completedTimes"])
 
     # 每个客户角色的练习统计（名单完成率 / 还需拨打 / 角色切换使用）

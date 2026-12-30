@@ -149,6 +149,7 @@ class LearnerProgress(Base):
     __tablename__ = "learner_progress"
 
     task_id: Mapped[int] = mapped_column(Integer, ForeignKey("tasks.id"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), primary_key=True)
     completed_times: Mapped[int] = mapped_column(Integer, default=0)
     updated_at: Mapped[str] = mapped_column(String(32), default=now_str)
 

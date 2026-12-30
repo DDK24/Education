@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 
@@ -70,6 +71,50 @@ FOLLOWUP_STRATEGY_TEXT = {
 }
 
 
+def build_stage_suggestions_messages(
+    script: dict[str, Any],
+    role: dict[str, Any],
+    nodes: list[dict[str, Any]],
+    knowledge: str = "",
+) -> list[dict[str, str]]:
+    """按剧本真实会话框架节点，为每个节点生成学员可直接说出口的参考话术。"""
+    scene = script.get("scene") or {}
+    lines = []
+    for i, n in enumerate(nodes):
+        title = str(n.get("title") or f"节点{i + 1}")
+        indicator = str(n.get("indicator") or n.get("desc") or "")
+        lines.append(f"{i + 1}. {title}（节点目标：{indicator}）")
+    system = (
+        "你是销售培训话术教练。请根据剧本场景、客户画像、知识库资料和会话框架节点，"
+        "为每个节点写一段学员（销售人员）可以直接对客户说出口的参考话术。\n"
+        "要求：每段 80~160 字，第一人称口语化、自然专业，紧扣该节点目标，不要解释、不要标题、不要编造资料以外的产品承诺。\n"
+        '只输出 JSON：{"suggestions":[{"title":"节点标题","suggestion":"参考话术"}]}，'
+        "title 必须与给定节点标题完全一致且顺序一一对应。"
+    )
+    user = (
+        f"剧本名称：{script.get('name', '')}\n"
+        f"场景描述：{scene.get('scene', '')}\n"
+        f"学员角色：{scene.get('yourRole', '')}\n"
+        f"任务目标：{scene.get('task', '')}\n"
+        f"客户画像：{role.get('name', '客户')}，{role.get('gender', '')}，{role.get('desc', '')}\n"
+        f"会话节点：\n" + "\n".join(lines) + "\n"
+        + (f"知识库参考资料：\n{knowledge}\n" if knowledge else "")
+    )
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+
+
+def clean_customer_line(text: str | None) -> str:
+    """把节点描述里“客户说：...”。客户表现出... 这类旁白清洗成客户第一人称口语。"""
+    raw = str(text or "").strip()
+    if not raw:
+        return ""
+    m = re.search(r"[“\"「]([^”\"」]+)[”\"」]", raw)
+    if m:
+        return m.group(1).strip()
+    raw = re.sub(r"^(客户说|客户表示|客户追问|客户询问|客户回答|客户|AI客户|AI)[：:]\s*", "", raw)
+    return raw.strip()
+
 def build_live_system(
     context: dict[str, Any],
     stage: dict[str, Any],
@@ -97,11 +142,13 @@ def build_live_system(
         f"【你的角色】{scene.get('yourRole', '')}\n"
         f"【任务】{scene.get('task', '')}\n"
         f"当前对话阶段：{stage.get('title', '')}\n"
-        f"参考方向（仅供理解客户此刻的关注点，请用你自己的口语自然表达，不要照抄原句）：{stage.get('aiReplyAfter', '')}\n"
+        f"参考方向（仅供理解客户此刻的关注点，请用你自己的口语自然表达，不要照抄原句）：{clean_customer_line(stage.get('aiReplyAfter') or stage.get('desc'))}\n"
         f"{strategy_text}\n"
         f"{memory_text}"
         f"{_knowledge_block(knowledge)}"
-        "要求：像真实客户一样口语化追问，每次只输出一句回复，不要代替销售发言，不要输出旁白，不要与之前说过的话重复。"
+        "要求：像真实客户一样口语化追问，每次只输出一句回复，不要代替销售发言，不要输出旁白，不要与之前说过的话重复。\n"
+        "输出必须是客户第一人称直接说出口的话，严禁输出“客户说：”“客户表示：”等前缀，严禁输出引号、心理描写或动作描写。\n"
+        "重要事实约束：产品期限、风险等级、起购金额、收益、费率等参数只能以【场景】或知识库资料明确提供的内容为准；没有提供的不要自行编造具体数值或期限，可用“具体以产品说明书为准”等表述。"
     )
 
 
@@ -170,3 +217,44 @@ ASSISTANT_SYSTEM_PROMPT = (
     "3) 音色：默认女声晓伊、男声云希（年轻自然神经网络语音），可在 server/.env 用 TTS_VOICE_FEMALE / TTS_VOICE_MALE 更换；大模型在 server/.env 配置火山引擎方舟。\n"
     "回答要求：2~4 句话，给出具体操作路径；不编造不存在的功能；不确定时说明需要联系管理员。"
 )
+
+
+def build_live_suggestion_messages(
+    ctx: dict[str, Any],
+    stage: dict[str, Any],
+    history: list[dict[str, Any]],
+    knowledge: str = "",
+) -> list[dict[str, str]]:
+    """基于当前真实对话上下文，生成学员下一句可直接说的话术。"""
+    script = ctx.get("script") or {}
+    scene = script.get("scene") or {}
+    role = ctx.get("role") or {}
+    lines = []
+    for h in history[-10:]:
+        speaker = "客户" if h.get("speaker") == "ai" else "学员"
+        text = str(h.get("text") or "").strip()
+        if text:
+            lines.append(f"{speaker}：{text}")
+    system = (
+        "你是销售培训话术教练。请根据剧本背景、客户画像、当前会话节点以及真实对话记录，"
+        "为学员生成一句现在马上可以对客户说出口的参考话术。\n"
+        "必须遵守：\n"
+        "1. 先直接回应客户最后一条消息里提出的问题、顾虑或追问，不要答非所问；\n"
+        "2. 如果客户的问题还没解决，不要急着跳到下一个节点或催成交；\n"
+        "3. 结合当前节点目标自然推进，但以回应客户当前话头为先；\n"
+        "4. 80~150 字，第一人称口语化、自然专业，不编造资料以外的产品承诺；\n"
+        "5. 严禁出现“保本、保收益、稳赚、无风险”等红线词（即使是否定句也不要出现这几个词），需要说明时改用“不承诺本金不受损失、不保证收益”；\n"
+        "6. 产品期限、风险等级、起购金额、收益、费率等参数只能以剧本场景或知识库明确提供的内容为准，严禁自行编造；没有提供的用“具体以产品说明书为准”；\n"
+        "7. 只输出话术正文，不要解释、不要标题、不要引号。"
+    )
+    user = (
+        f"剧本名称：{script.get('name', '')}\n"
+        f"场景描述：{scene.get('scene', '')}\n"
+        f"学员角色：{scene.get('yourRole', '')}\n"
+        f"客户画像：{role.get('name', '客户')}，{role.get('gender', '')}，{role.get('desc', '')}\n"
+        f"当前节点：{stage.get('title', '')}\n"
+        f"节点目标：{stage.get('indicator') or stage.get('desc') or ''}\n"
+        + (f"知识库参考资料：\n{knowledge}\n" if knowledge else "")
+        + "最近真实对话：\n" + ("\n".join(lines) if lines else "（会话刚开始）")
+    )
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]

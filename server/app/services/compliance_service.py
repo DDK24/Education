@@ -15,6 +15,42 @@ def words() -> list[str]:
     return list(settings.compliance_words)
 
 
+NEGATION_PREFIX = (
+    "不承诺",
+    "不保证",
+    "不是",
+    "并非",
+    "不得",
+    "不能",
+    "禁止",
+    "严禁",
+    "不含",
+    "杜绝",
+    "避免",
+    "不",
+    "非",
+    "无",
+)
+PUNCT = "，。；！？、,.!?;:"
+
+
+def _has_unnegated_occurrence(content: str, word: str) -> bool:
+    """判断红线词是否存在未被否定的出现，例如“不是保本产品 / 不承诺保本”属于合规说明。"""
+    start = 0
+    w = word.lower()
+    while True:
+        idx = content.find(w, start)
+        if idx < 0:
+            return False
+        prefix = content[max(0, idx - 18) : idx]
+        # 只看同一分句内的否定表达：“不跟您打包票说保本 / 不是保本产品 / 不承诺保本”均属合规说明
+        cut = max((prefix.rfind(p) for p in PUNCT), default=-1)
+        clause = prefix[cut + 1 :] if cut >= 0 else prefix
+        if not any(neg in clause for neg in NEGATION_PREFIX):
+            return True
+        start = idx + len(w)
+
+
 def scan(text: str | None) -> list[str]:
     content = (text or "").lower()
     if not content.strip():
@@ -22,7 +58,7 @@ def scan(text: str | None) -> list[str]:
     hits: list[str] = []
     for word in settings.compliance_words:
         w = str(word or "").strip()
-        if w and w.lower() in content and w not in hits:
+        if w and w not in hits and _has_unnegated_occurrence(content, w):
             hits.append(w)
     return hits
 

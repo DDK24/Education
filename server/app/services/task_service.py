@@ -4,7 +4,7 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from ..errors import ApiError
@@ -20,13 +20,16 @@ def get_task_row(db: Session, task_id: int) -> Task:
     return task
 
 
-def completed_times(db: Session, task_id: int) -> int:
-    row = db.get(LearnerProgress, task_id)
-    return row.completed_times if row else 0
+def completed_times(db: Session, task_id: int, user_id: int | None = None) -> int:
+    if user_id is not None:
+        row = db.get(LearnerProgress, (task_id, int(user_id)))
+        return int(row.completed_times or 0) if row else 0
+    total = db.scalar(select(func.coalesce(func.sum(LearnerProgress.completed_times), 0)).where(LearnerProgress.task_id == task_id))
+    return int(total or 0)
 
 
-def progress_of(db: Session, task: Task) -> dict[str, Any]:
-    count = completed_times(db, task.id)
+def progress_of(db: Session, task: Task, user_id: int | None = None) -> dict[str, Any]:
+    count = completed_times(db, task.id, user_id)
     return {
         "taskId": task.id,
         "completedTimes": count,
@@ -35,8 +38,8 @@ def progress_of(db: Session, task: Task) -> dict[str, Any]:
     }
 
 
-def present(db: Session, task: Task) -> dict[str, Any]:
-    return task_to_dict(task, completed_times(db, task.id))
+def present(db: Session, task: Task, user_id: int | None = None) -> dict[str, Any]:
+    return task_to_dict(task, completed_times(db, task.id, user_id))
 
 
 def _snapshot(db: Session, script: Script) -> dict[str, Any]:
@@ -45,13 +48,13 @@ def _snapshot(db: Session, script: Script) -> dict[str, Any]:
 
 
 def resolve_task_script(db: Session, task: Task) -> dict[str, Any]:
-    """取任务绑定的剧本配置：优先使用任务快照，没有快照时回落到实时剧本。"""
+    """取任务绑定的剧本配置：优先使用最新剧本配置，剧本不存在时才回落到任务快照。"""
+    script = db.get(Script, task.script_id)
+    if script:
+        return script_service.to_dict(db, script)
     if task.script_snapshot:
         return copy.deepcopy(task.script_snapshot)
-    script = db.get(Script, task.script_id)
-    if not script:
-        raise ApiError("任务绑定的剧本不存在或已被删除", 404)
-    return script_service.to_dict(db, script)
+    raise ApiError("任务绑定的剧本不存在或已被删除", 404)
 
 
 def list_tasks(db: Session, keyword: str = "") -> list[dict[str, Any]]:
@@ -116,7 +119,6 @@ def create_task(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     )
     db.add(task)
     db.flush()
-    db.add(LearnerProgress(task_id=task.id, completed_times=0, updated_at=now))
     db.commit()
     db.refresh(task)
     return present(db, task)
@@ -172,9 +174,7 @@ def update_task(db: Session, task_id: int, data: dict[str, Any]) -> dict[str, An
 
 def delete_task(db: Session, task_id: int) -> dict[str, bool]:
     task = get_task_row(db, task_id)
-    progress_row = db.get(LearnerProgress, task_id)
-    if progress_row:
-        db.delete(progress_row)
+    db.execute(delete(LearnerProgress).where(LearnerProgress.task_id == task_id))
     db.delete(task)
     db.commit()
     return {"ok": True}
@@ -208,7 +208,6 @@ def copy_task(db: Session, task_id: int) -> dict[str, Any]:
     )
     db.add(copy_row)
     db.flush()
-    db.add(LearnerProgress(task_id=copy_row.id, completed_times=0, updated_at=now))
     db.commit()
     db.refresh(copy_row)
     return present(db, copy_row)
@@ -249,8 +248,10 @@ def task_visible_to(task: Task, user: Any = None) -> bool:
 
 def list_tasks_for_user(db: Session, user: Any, keyword: str = "") -> list[dict[str, Any]]:
     rows = db.scalars(select(Task).order_by(Task.created_at.desc(), Task.id.desc())).all()
+    is_teacher = bool(user and getattr(user, "role", "student") in TEACHER_ROLES)
+    uid = None if is_teacher else (int(user.id) if user is not None else None)
     return [
-        present(db, row)
+        present(db, row, uid)
         for row in rows
         if (not keyword or keyword in row.name) and task_visible_to(row, user)
     ]
